@@ -10,7 +10,7 @@ export interface IProject extends Document {
 
 const ProjectSchema: Schema = new Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 80 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     ownerId: { type: String, required: true, index: true },
   },
   { timestamps: true }

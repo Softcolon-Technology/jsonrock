@@ -9,6 +9,7 @@ import { createHash, timingSafeEqual } from 'crypto'
 import { ModeEnum, AccessTypeEnum, ShareTypeEnum } from '../enums/enum'
 
 interface CreateShareInput {
+  createRequestId?: string
   schemaVersion?: number
   json?: string
   password?: string
@@ -24,7 +25,7 @@ interface CreateShareInput {
   slug?: string
   ownerId?: string
   contentKeyWrapped?: string | null
-  /** Library display title (max 60). */
+  /** Library display title (max 100). */
   title?: string | null
   /** Project to attach to; null clears. Ignored on create unless set. */
   projectId?: string | null
@@ -63,7 +64,7 @@ export class ShareService {
 
     const title =
       typeof input.title === 'string' && input.title.trim()
-        ? input.title.trim().slice(0, 60)
+        ? input.title.trim().slice(0, 100)
         : undefined
 
     const shareLink = new ShareLink({
@@ -84,8 +85,38 @@ export class ShareService {
       accessType: input.accessType || AccessTypeEnum.VIEWER,
       previewOnly: input.previewOnly === true,
       ...(title ? { title } : {}),
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(input.createRequestId
+        ? { createRequestId: input.createRequestId }
+        : {}),
     })
 
+    if (input.ownerId && input.createRequestId) {
+      const fields: Record<string, unknown> = { ...shareLink.toObject() }
+      delete fields._id
+      delete fields.slug
+      const filter = {
+        ownerId: input.ownerId,
+        createRequestId: input.createRequestId,
+      }
+      try {
+        return (await ShareLink.findOneAndUpdate(
+          filter,
+          { $set: fields, $setOnInsert: { slug } },
+          { upsert: true, new: true, runValidators: true }
+        ))!
+      } catch (error) {
+        if ((error as { code?: number }).code !== 11000) throw error
+        // A concurrent retry won the unique request-id insert. Reuse that file.
+        const existing = await ShareLink.findOneAndUpdate(
+          filter,
+          { $set: fields },
+          { new: true, runValidators: true }
+        )
+        if (!existing) throw error
+        return existing
+      }
+    }
     return shareLink.save()
   }
 
@@ -137,7 +168,7 @@ export class ShareService {
 
     if (input.title !== undefined) {
       const title =
-        typeof input.title === 'string' ? input.title.trim().slice(0, 60) : ''
+        typeof input.title === 'string' ? input.title.trim().slice(0, 100) : ''
       updateDoc.title = title || null
     }
 

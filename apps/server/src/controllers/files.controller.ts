@@ -32,6 +32,20 @@ export function currentUserId(
 }
 
 export class FilesController {
+  async listFilePage(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const userId = currentUserId(req, res)
+    if (!userId) return
+    try {
+      res.json(
+        await projectService.listFilePage(
+          userId,
+          req.query as unknown as import('../services/project.service').FilePageQuery
+        )
+      )
+    } catch (error) {
+      sendError(res, error, 'List file page')
+    }
+  }
   /** GET /api/files */
   async listFiles(req: AuthenticatedRequest, res: Response): Promise<void> {
     const userId = currentUserId(req, res)

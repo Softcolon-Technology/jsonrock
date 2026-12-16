@@ -15,6 +15,7 @@ export interface ConfirmDialogProps {
   /** `danger` = red confirm button, `default` = dark confirm button. */
   variant?: 'danger' | 'default'
   busy?: boolean
+  confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
   /** Base test id; adds `${testId}-confirm` and `${testId}-cancel`. */
@@ -34,6 +35,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   variant = 'default',
   busy,
+  confirmDisabled,
   onConfirm,
   onCancel,
   testId,
@@ -77,7 +79,7 @@ export function ConfirmDialog({
           data-testid={
             cancelTestId ?? (testId ? `${testId}-cancel` : undefined)
           }
-          className='h-[38px] rounded-[10px] px-3.5 text-sm text-[#334155]'
+          className='h-[38px] rounded-[10px] px-3.5 text-sm text-[var(--jr-text-2)]'
         >
           {cancelLabel}
         </Button>
@@ -85,7 +87,7 @@ export function ConfirmDialog({
           size='sm'
           variant={variant === 'danger' ? 'danger' : 'primary'}
           onClick={onConfirm}
-          disabled={busy}
+          disabled={busy || confirmDisabled}
           data-testid={
             confirmTestId ?? (testId ? `${testId}-confirm` : undefined)
           }

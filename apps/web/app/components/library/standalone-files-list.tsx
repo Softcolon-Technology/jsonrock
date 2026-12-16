@@ -9,13 +9,13 @@ import type { FileLabel, RemoteFile } from '@/types/library'
 import { EmptyState } from './empty-state'
 import { FileListPagination, FileListToolbar } from './file-list-toolbar'
 import { FileListRow } from './file-list-row'
-import { FileListTable } from './file-list-table'
+import { FileListSkeleton, FileListTable } from './file-list-table'
 
 export interface StandaloneFilesListProps {
   files: RemoteFile[]
   /** Slug of a newly created file that should open in rename mode. */
   editingSlug?: string | null
-  onRename: (file: RemoteFile, title: string) => Promise<void>
+  onRename: (file: RemoteFile, title: string) => Promise<RemoteFile | void>
   onMove: (file: RemoteFile) => void
   onDelete: (file: RemoteFile) => void
   onEditingEnd?: () => void
@@ -35,8 +35,8 @@ export function StandaloneFilesList({
   const f = useFileListFilters(files)
   const labelsApi = useLabels(null)
   const catalog = useMemo(
-    () => mergeLabelCatalog(labelsApi.labels, files),
-    [labelsApi.labels, files]
+    () => mergeLabelCatalog(labelsApi.labels, f.visible),
+    [labelsApi.labels, f.visible]
   )
 
   const handleLabelsChange = async (file: RemoteFile, labelIds: string[]) => {
@@ -51,19 +51,23 @@ export function StandaloneFilesList({
   return (
     <section data-testid='jr-standalone-list' className='flex flex-col gap-3.5'>
       <FileListToolbar
-        totalCount={files.length}
+        totalCount={f.totalFiles}
         hint='Not in a project'
         testIdPrefix='library'
         query={f.query}
         type={f.type}
         sort={f.sort}
         date={f.date}
+        dateRange={f.dateRange}
         filtersActive={f.filtersActive}
         onQueryChange={f.setQuery}
         onTypeChange={f.setType}
         onSortChange={f.setSort}
         onDateChange={f.setDate}
+        onDateRangeChange={f.setDateRange}
         onReset={f.resetFilters}
+        onRefresh={f.refresh}
+        refreshing={f.refreshing}
         labels={catalog}
         labelIds={f.labelIds}
         onToggleLabel={f.toggleLabelFilter}
@@ -72,13 +76,29 @@ export function StandaloneFilesList({
         onCreateLabel={handleCreateLabel}
       />
 
-      {files.length === 0 ? (
+      {f.loading ? (
+        <FileListSkeleton rows={f.pageSize} />
+      ) : f.error ? (
+        <div
+          role='alert'
+          className='rounded-xl border border-[var(--jr-border)] p-4 text-sm text-[var(--jr-danger)]'
+        >
+          {f.error}{' '}
+          <button
+            type='button'
+            onClick={f.retry}
+            className='font-semibold underline'
+          >
+            Retry
+          </button>
+        </div>
+      ) : f.totalFiles === 0 ? (
         <EmptyState
           testId='files-empty-state'
           icon={<FileText size={20} />}
           description='No remote files yet — use New file above, or save from the editor while signed in.'
         />
-      ) : f.sorted.length === 0 ? (
+      ) : f.total === 0 ? (
         <EmptyState
           testId='files-no-results'
           description={
@@ -97,7 +117,7 @@ export function StandaloneFilesList({
               file={file}
               context='library'
               initialEditing={editingSlug === file.slug}
-              onRename={onRename}
+              onRename={(file, title) => f.rename(file, title, onRename)}
               onMove={onMove}
               onDelete={onDelete}
               onEditingEnd={
@@ -113,11 +133,13 @@ export function StandaloneFilesList({
       )}
 
       <FileListPagination
-        hidden={f.showAll ? 0 : f.hidden}
-        canCollapse={f.canCollapse}
+        page={f.page}
+        pageSize={f.pageSize}
+        total={f.total}
+        loading={f.loading}
         testIdPrefix='library'
-        onShowMore={() => f.setShowAll(true)}
-        onCollapse={() => f.setShowAll(false)}
+        onPageChange={f.setPage}
+        onPageSizeChange={f.setPageSize}
       />
     </section>
   )

@@ -112,7 +112,7 @@ export function InviteToast({
           data-testid='jr-toast-decline'
           disabled={busy}
           onClick={onDecline}
-          className='h-[38px] cursor-pointer rounded-[10px] border border-[var(--jr-border)] bg-[var(--jr-surface)] px-3.5 text-sm font-semibold text-[#334155] transition-colors hover:bg-[var(--jr-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jr-accent)] disabled:cursor-not-allowed disabled:opacity-50'
+          className='h-[38px] cursor-pointer rounded-[10px] border border-[var(--jr-border)] bg-[var(--jr-surface)] px-3.5 text-sm font-semibold text-[var(--jr-text-2)] transition-colors hover:bg-[var(--jr-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jr-accent)] disabled:cursor-not-allowed disabled:opacity-50'
         >
           Decline
         </button>

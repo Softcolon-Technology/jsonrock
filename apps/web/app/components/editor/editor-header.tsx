@@ -35,8 +35,7 @@ import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { AccountMenu } from '../account-menu'
 import { PortalFullScreenLoader } from '../Loader'
-import { invalidateRemoteLibrary } from '@/lib/api/library-cache'
-import { createRemoteFile } from '@/lib/create-project-file'
+import { draftUrl } from '@/lib/draft-navigation'
 import { isProjectsEnabled } from '@/lib/feature-flags'
 import { signedInHomePath } from '@/lib/home'
 import { useDocumentTitle } from '@/hooks/use-document-title'
@@ -59,6 +58,7 @@ interface Props {
   onOpenHistoryModal: (x: boolean) => void
   /** Shared markdown preview-only: hide editor creation nav; show view-only cue. */
   previewOnlyView?: boolean
+  localOnly?: boolean
 }
 
 type HeaderAction = {
@@ -131,7 +131,7 @@ const LegacyEditorHeader = ({
   onOpenHistoryModal,
   previewOnlyView = false,
 }: Props) => {
-  const { isSignedIn, isLoaded: isUserLoaded } = useUser()
+  const { isSignedIn } = useUser()
   const [isPending, startTransition] = useTransition()
   const [isOtherOpen, setIsOtherOpen] = useState(false)
   const [visibleCount, setVisibleCount] = useState(HEADER_ACTIONS.length)
@@ -373,7 +373,11 @@ const LegacyEditorHeader = ({
           {visibleActions.map((action) => (
             <EditorActionBtn
               key={action.id}
-              href={action.href}
+              onClick={() =>
+                navigateTo(
+                  action.activeType ? draftUrl(action.activeType) : action.href
+                )
+              }
               documentType={documentType}
               label={action.label}
               title={action.title}
@@ -435,7 +439,11 @@ const LegacyEditorHeader = ({
                 key={item.id}
                 type='button'
                 role='menuitem'
-                onClick={() => navigateTo(item.href)}
+                onClick={() =>
+                  navigateTo(
+                    item.activeType ? draftUrl(item.activeType) : item.href
+                  )
+                }
                 className={cn(
                   'flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900 hover:cursor-pointer',
                   'dark:text-zinc-300 dark:hover:bg-zinc-900 dark:hover:text-zinc-100',
@@ -457,7 +465,11 @@ const LegacyEditorHeader = ({
         ref={rightRef}
         className='flex items-center gap-0.5 sm:gap-1 z-10 shrink-0'
       >
-        <SaveStatus isAutoSaving={isAutoSaving} documentType={documentType} />
+        <SaveStatus
+          isAutoSaving={isAutoSaving}
+          documentType={documentType}
+          documentSlug={documentSlug}
+        />
 
         <div
           className={cn(
@@ -476,34 +488,30 @@ const LegacyEditorHeader = ({
         </button>
 
         <button
-          onClick={() =>
-            !documentSlug || isAutoSaving ? undefined : onOpenShareModal(true)
-          }
-          disabled={!documentSlug || isAutoSaving}
+          onClick={() => (isAutoSaving ? undefined : onOpenShareModal(true))}
+          disabled={isAutoSaving}
           className={cn(
             'p-2 rounded-md transition-all focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none',
-            !documentSlug
-              ? 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed opacity-50'
-              : isAutoSaving
-                ? 'text-emerald-600 dark:text-emerald-400 cursor-wait opacity-80'
-                : cn(
-                    'text-emerald-600 dark:text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 cursor-pointer',
-                    'dark:hover:text-emerald-400'
-                  )
+            isAutoSaving
+              ? 'text-emerald-600 dark:text-emerald-400 cursor-wait opacity-80'
+              : cn(
+                  'text-emerald-600 dark:text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 cursor-pointer',
+                  'dark:hover:text-emerald-400'
+                )
           )}
           title={
-            !documentSlug
-              ? 'Save document first to share'
-              : isAutoSaving
-                ? 'Saving changes...'
-                : 'Share Link'
+            isAutoSaving
+              ? 'Saving changes...'
+              : documentSlug
+                ? 'Share Link'
+                : 'Save this local draft online'
           }
           aria-label={
-            !documentSlug
-              ? 'Share Link (disabled - save document first)'
-              : isAutoSaving
-                ? 'Saving changes...'
-                : 'Share Link'
+            isAutoSaving
+              ? 'Saving changes...'
+              : documentSlug
+                ? 'Share Link'
+                : 'Save online'
           }
         >
           {isAutoSaving && documentSlug ? (
@@ -571,17 +579,6 @@ const NEW_MENU_LABEL: Record<string, string> = {
   diff: 'Diff checker',
 }
 
-function withRenameQuery(openUrl: string): string {
-  try {
-    const url = new URL(openUrl, window.location.origin)
-    url.searchParams.set('rename', '1')
-    return `${url.pathname}${url.search}${url.hash}`
-  } catch {
-    const join = openUrl.includes('?') ? '&' : '?'
-    return `${openUrl}${join}rename=1`
-  }
-}
-
 /** Workspace header when projects are enabled: breadcrumb + New / Workspace / Share / bell / avatar. */
 const ProjectsEditorHeader = ({
   documentType,
@@ -591,18 +588,20 @@ const ProjectsEditorHeader = ({
   onOpenShareModal,
   currentViewMode,
   previewOnlyView = false,
+  localOnly = false,
 }: Props) => {
-  const { isSignedIn, getToken } = useAuth()
-  const { isSignedIn: userSignedIn } = useUser()
+  const { isSignedIn, isLoaded: authLoaded } = useAuth()
+  const { isSignedIn: userSignedIn, isLoaded: userLoaded } = useUser()
   const signedIn = isSignedIn || userSignedIn
   const [isPending, startTransition] = useTransition()
   const [saveIntoProject, setSaveIntoProject] = useState(false)
-  const [focusRename, setFocusRename] = useState(false)
   const router = useRouter()
   const {
     file,
     project,
     loading: remoteLoading,
+    error: remoteError,
+    refresh: refreshRemote,
     rename: renameRemote,
   } = useRemoteFile(documentSlug)
   const activeProjectId = project?.id ?? file?.projectId ?? null
@@ -612,34 +611,21 @@ const ProjectsEditorHeader = ({
   useEffect(() => {
     if (activeProjectId) setSaveIntoProject(true)
   }, [activeProjectId])
-  const { title, rename, canRename } = useDocumentTitle(
+  const { title, rename, canRename, isTitleLoading } = useDocumentTitle(
     documentSlug,
     documentType,
     {
       isSaving: isAutoSaving,
-      // Always PATCH when signed in (file may not be in the library cache yet).
-      remoteRename: signedIn && !isRemoteViewer ? renameRemote : null,
+      remoteRename: signedIn && file && !isRemoteViewer ? renameRemote : null,
       remoteTitle: file?.title,
-      // Wait until meta fetch finishes so we don't treat "loading" as Untitled.
-      remoteAvailable: Boolean(
-        signedIn && documentSlug && !remoteLoading && file
+      remoteLoading: Boolean(
+        documentSlug &&
+        (!authLoaded ||
+          !userLoaded ||
+          (signedIn && (remoteLoading || (file && file.slug !== documentSlug))))
       ),
     }
   )
-
-  // Focus title after New → create (URL has ?rename=1); strip the flag once.
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const url = new URL(window.location.href)
-    if (url.searchParams.get('rename') !== '1') return
-    setFocusRename(true)
-    url.searchParams.delete('rename')
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${url.pathname}${url.search}${url.hash}`
-    )
-  }, [documentSlug])
 
   // Same navigation as the legacy header's `navigateTo`.
   const navigateTo = (href: string) => {
@@ -650,24 +636,21 @@ const ProjectsEditorHeader = ({
 
   const createFile = useCallback(
     async (item: NewMenuItem) => {
-      if (!signedIn) return null
       if (item.id === 'diff') return null
       const type = item.id as DocType
       if (!['json', 'text', 'markdown', 'html'].includes(type)) return null
       const intoProject =
         saveIntoProject && activeProjectId ? activeProjectId : null
-      const { openUrl } = await createRemoteFile(getToken, type, intoProject)
-      invalidateRemoteLibrary()
-      return withRenameQuery(openUrl)
+      return draftUrl(type, intoProject)
     },
-    [signedIn, getToken, saveIntoProject, activeProjectId]
+    [saveIntoProject, activeProjectId]
   )
 
   return (
     <header
       data-testid='jr-header'
       className={cn(
-        'relative z-10 flex h-[60px] shrink-0 items-center gap-3 border-b border-zinc-200 bg-white px-3 sm:gap-5 sm:px-5',
+        'relative z-10 flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-200 bg-white px-3 py-2 lg:h-[60px] lg:flex-nowrap lg:gap-5 lg:px-5 lg:py-0',
         'dark:border-zinc-900 dark:bg-zinc-950'
       )}
     >
@@ -682,43 +665,57 @@ const ProjectsEditorHeader = ({
 
       <DocumentBreadcrumb
         documentType={documentType}
-        title={title}
+        title={remoteError ? 'Title unavailable' : title}
+        isTitleLoading={isTitleLoading}
         onRename={rename}
-        canRename={canRename && !previewOnlyView && !isRemoteViewer}
+        canRename={
+          canRename && !previewOnlyView && !isRemoteViewer && !remoteError
+        }
         isAutoSaving={isAutoSaving}
-        isPersisted={!!documentSlug}
-        autoFocusRename={focusRename && !!documentSlug}
+        isPersisted={!!documentSlug && !localOnly}
         projectId={activeProjectId}
         projectName={project?.name ?? null}
       />
+      {remoteError && (
+        <button
+          type='button'
+          onClick={() => void refreshRemote()}
+          className='shrink-0 rounded px-2 py-1 text-xs text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500'
+          title='Retry loading the online document title'
+        >
+          Title unavailable · Retry
+        </button>
+      )}
 
-      <span className='flex-1' />
+      <span className='hidden flex-1 lg:block' />
 
-      <div className='flex shrink-0 items-center gap-2'>
+      <div className='flex w-full shrink-0 items-center gap-2 lg:w-auto'>
         {previewOnlyView ? (
           <span className='text-xs font-medium uppercase tracking-wider text-zinc-400 dark:text-zinc-500'>
             View only
           </span>
         ) : (
-          <NewDocumentMenu
-            items={HEADER_ACTIONS.map((a) => ({
-              id: a.id,
-              label: NEW_MENU_LABEL[a.id] ?? a.label,
-              href: a.href,
-              icon: a.icon,
-            }))}
-            primaryId={documentType}
-            onNavigate={navigateTo}
-            onCreateFile={signedIn ? createFile : undefined}
-            projectId={activeProjectId}
-            projectName={project?.name ?? null}
-            saveIntoProject={saveIntoProject}
-            onSaveIntoProjectChange={setSaveIntoProject}
-          />
+          <div className='mr-auto lg:mr-0'>
+            <NewDocumentMenu
+              items={HEADER_ACTIONS.map((a) => ({
+                id: a.id,
+                label: NEW_MENU_LABEL[a.id] ?? a.label,
+                href: a.href,
+                icon: a.icon,
+              }))}
+              primaryId={documentType}
+              onNavigate={navigateTo}
+              onCreateFile={createFile}
+              projectId={activeProjectId}
+              projectName={project?.name ?? null}
+              saveIntoProject={saveIntoProject}
+              onSaveIntoProjectChange={setSaveIntoProject}
+            />
+          </div>
         )}
         <HeaderActions
           isSignedIn={!!signedIn}
-          documentSlug={documentSlug}
+          documentSlug={localOnly ? null : documentSlug}
           isAutoSaving={isAutoSaving}
           onOpenShare={() => onOpenShareModal(true)}
           onGoHome={() => navigateTo(signedInHomePath())}

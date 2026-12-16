@@ -4,8 +4,8 @@ import './globals.css'
 import { ThemeProvider } from './components/theme-provider'
 import { FeatureAnnouncementModal } from './components/FeatureAnnouncementModal'
 import ScrollToTop from '@/components/scroll-to-top'
-import Script from 'next/script'
 import { ClerkProvider } from '@clerk/nextjs'
+import { MarketingThirdPartyScripts } from './components/marketing-third-party-scripts'
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -40,15 +40,12 @@ export default function RootLayout({
   return (
     <ClerkProvider
       publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+      signInUrl='/sign-in'
+      signInFallbackRedirectUrl='/workspace'
+      signUpFallbackRedirectUrl='/workspace'
     >
       <html lang='en' suppressHydrationWarning>
         <head>
-          <Script
-            async
-            src='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3686223382827680'
-            crossOrigin='anonymous'
-            strategy='afterInteractive'
-          />
           <meta
             name='google-adsense-account'
             content='ca-pub-3686223382827680'
@@ -63,22 +60,7 @@ export default function RootLayout({
             enableSystem={false}
             disableTransitionOnChange
           >
-            {process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID && (
-              <>
-                <Script
-                  async
-                  src={`https://www.googletagmanager.com/gtag/js?id=${process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID}`}
-                />
-                <Script id='google-analytics'>
-                  {`
-                  window.dataLayer = window.dataLayer || [];
-                  function gtag(){dataLayer.push(arguments);}
-                  gtag('js', new Date());
-                  gtag('config', '${process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID}');
-                `}
-                </Script>
-              </>
-            )}
+            <MarketingThirdPartyScripts />
             <script
               type='application/ld+json'
               dangerouslySetInnerHTML={{

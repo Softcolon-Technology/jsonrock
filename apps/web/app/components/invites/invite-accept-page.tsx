@@ -163,7 +163,7 @@ export function InviteAcceptPage({ token }: InviteAcceptPageProps) {
             href='/'
             className={buttonClasses({
               className:
-                'h-11 rounded-xl px-[18px] text-[15px] text-[#334155] no-underline',
+                'h-11 rounded-xl px-[18px] text-[15px] text-[var(--jr-text-2)] no-underline',
             })}
           >
             Not now
@@ -188,7 +188,7 @@ export function InviteAcceptPage({ token }: InviteAcceptPageProps) {
           href='/workspace'
           className={buttonClasses({
             className:
-              'h-11 self-start rounded-xl px-[18px] text-[15px] text-[#334155] no-underline',
+              'h-11 self-start rounded-xl px-[18px] text-[15px] text-[var(--jr-text-2)] no-underline',
           })}
         >
           Go to library
@@ -254,7 +254,7 @@ export function InviteAcceptPage({ token }: InviteAcceptPageProps) {
             href='/workspace'
             className={buttonClasses({
               className:
-                'h-11 rounded-xl px-[18px] text-[15px] text-[#334155] no-underline',
+                'h-11 rounded-xl px-[18px] text-[15px] text-[var(--jr-text-2)] no-underline',
             })}
           >
             Go to library
@@ -338,7 +338,7 @@ export function InviteAcceptPage({ token }: InviteAcceptPageProps) {
           Accept and open project
         </Button>
         <Button
-          className='h-11 rounded-xl px-[18px] text-[15px] text-[#334155]'
+          className='h-11 rounded-xl px-[18px] text-[15px] text-[var(--jr-text-2)]'
           disabled={busy}
           onClick={() => void decline()}
           data-testid='invite-decline'

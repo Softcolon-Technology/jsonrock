@@ -1,18 +1,17 @@
 'use client'
 
 import { useAuth } from '@clerk/nextjs'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteFile, getFileMeta, moveFile, renameFile } from '@/lib/api/files'
+import { apiFetch, isApiError } from '@/lib/api/client'
+import { listProjects } from '@/lib/api/projects'
 import {
-  fetchCachedLibrary,
   invalidateRemoteLibrary,
-  peekCachedLibrary,
   type CachedLibrary,
   type RemoteProjectGroup,
 } from '@/lib/api/library-cache'
 import { errorMessage } from '@/hooks/use-library'
 import { isProjectsEnabled } from '@/lib/feature-flags'
-import { mergeLocalTitlesOntoRemote } from '@/lib/merge-local-titles'
 import type { Project, RemoteFile } from '@/types/library'
 
 export type { RemoteProjectGroup }
@@ -26,81 +25,113 @@ const EMPTY_FILE: { file: RemoteFile | null; project: Project | null } = {
 }
 
 /** Remote library for the Files modal (Remote tab). No-op when disabled. */
-export function useRemoteLibrary(enabled = true) {
+export function useRemoteLibrary(enabled = true, query = '') {
   const { getToken, isLoaded, isSignedIn, userId } = useAuth()
-  const cacheKey = userId ?? ''
-  const [data, setData] = useState<CachedLibrary>(
-    () => peekCachedLibrary(cacheKey) ?? EMPTY
-  )
-  const [loading, setLoading] = useState(() => !peekCachedLibrary(cacheKey))
+  const [data, setData] = useState<CachedLibrary>(EMPTY)
+  const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [total, setTotal] = useState(0)
+  const requestRef = useRef(0)
   const active = enabled && isProjectsEnabled && isLoaded && !!isSignedIn
 
-  const hasDataRef = useRef(
-    data.standalone.length > 0 || data.groups.length > 0
-  )
-  hasDataRef.current =
-    data.standalone.length > 0 ||
-    data.groups.length > 0 ||
-    !!peekCachedLibrary(cacheKey)
+  useEffect(() => {
+    setData(EMPTY)
+    setTotal(0)
+    setPage(1)
+  }, [userId])
 
   const refresh = useCallback(
-    async (force = false) => {
+    async (_force = false) => {
       if (!active) return
+      const request = ++requestRef.current
+      if (!_force) setLoading(true)
+      setRefreshing(true)
       setError(null)
-      if (hasDataRef.current) setRefreshing(true)
-      else setLoading(true)
       try {
-        const lib = await fetchCachedLibrary(getToken, cacheKey, force)
-        const standalone = await mergeLocalTitlesOntoRemote(lib.standalone)
-        const groups = await Promise.all(
-          lib.groups.map(async (g) => ({
-            ...g,
-            files: await mergeLocalTitlesOntoRemote(g.files),
-          }))
-        )
-        setData({
-          ...lib,
-          standalone,
-          groups,
-          projects: lib.projects,
+        const params = new URLSearchParams({
+          scope: 'all',
+          page: String(page),
+          limit: String(pageSize),
+          query: query.trim().slice(0, 200),
         })
+        const [result, projectResult] = await Promise.all([
+          apiFetch<{ files: RemoteFile[]; total: number; page: number }>(
+            `/files/page?${params}`,
+            { getToken }
+          ),
+          listProjects(getToken),
+        ])
+        if (request !== requestRef.current) return
+        const standalone = result.files.filter((file) => !file.projectId)
+        const groups = projectResult.projects
+          .map((project) => ({
+            project,
+            files: result.files.filter((file) => file.projectId === project.id),
+          }))
+          .filter((group) => group.files.length > 0)
+        setData({ standalone, groups, projects: projectResult.projects })
+        setTotal(result.total)
+        if (result.page !== page) setPage(result.page)
       } catch (e) {
-        setError(errorMessage(e, 'Could not load remote files'))
+        if (request === requestRef.current)
+          setError(errorMessage(e, 'Could not load remote files'))
       } finally {
-        setLoading(false)
-        setRefreshing(false)
+        if (request === requestRef.current) {
+          setLoading(false)
+          setRefreshing(false)
+        }
       }
     },
-    [active, getToken, cacheKey]
+    [active, getToken, page, pageSize, query]
   )
 
   useEffect(() => {
-    if (!active) return
-    void refresh()
-    // Intentionally only when auth becomes active — refresh identity is stable enough.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active])
+    setPage(1)
+  }, [query])
+  useEffect(() => {
+    const requestCounter = requestRef
+    if (!active) {
+      requestRef.current++
+      return
+    }
+    const timer = setTimeout(() => void refresh(), 200)
+    return () => {
+      clearTimeout(timer)
+      requestCounter.current++
+    }
+  }, [active, refresh, userId])
 
   const rename = useCallback(
     async (slug: string, title: string) => {
-      await renameFile(getToken, slug, title)
+      const result = await renameFile(getToken, slug, title)
       invalidateRemoteLibrary()
-      setData((d) => ({
-        ...d,
-        standalone: d.standalone.map((f) =>
-          f.slug === slug ? { ...f, title } : f
-        ),
-        groups: d.groups.map((g) => ({
-          ...g,
-          files: g.files.map((f) => (f.slug === slug ? { ...f, title } : f)),
+      const patch = (files: RemoteFile[]) =>
+        files
+          .map((file) =>
+            file.slug === slug
+              ? {
+                  ...file,
+                  title: result.file?.title ?? title,
+                  updatedAt: result.file?.updatedAt ?? file.updatedAt,
+                }
+              : file
+          )
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      setData((current) => ({
+        ...current,
+        standalone: patch(current.standalone),
+        groups: current.groups.map((group) => ({
+          ...group,
+          files: patch(group.files),
         })),
       }))
+      if (query.trim() || page !== 1) await refresh(true)
     },
-    [getToken]
+    [getToken, refresh, query, page]
   )
-
   const move = useCallback(
     async (slug: string, projectId: string | null) => {
       await moveFile(getToken, slug, projectId)
@@ -109,30 +140,17 @@ export function useRemoteLibrary(enabled = true) {
     },
     [getToken, refresh]
   )
-
-  /** Remote delete only — callers remove the IndexedDB copy afterwards. */
   const remove = useCallback(
     async (slug: string) => {
       await deleteFile(getToken, slug)
       invalidateRemoteLibrary()
-      setData((d) => ({
-        ...d,
-        standalone: d.standalone.filter((f) => f.slug !== slug),
-        groups: d.groups.map((g) => ({
-          ...g,
-          files: g.files.filter((f) => f.slug !== slug),
-        })),
-        projects: d.projects,
-      }))
+      await refresh(true)
     },
-    [getToken]
+    [getToken, refresh]
   )
-
-  const projects = useMemo(() => data.projects, [data.projects])
 
   return {
     ...data,
-    projects,
     loading,
     refreshing,
     error,
@@ -140,6 +158,14 @@ export function useRemoteLibrary(enabled = true) {
     rename,
     move,
     remove,
+    page,
+    setPage,
+    total,
+    pageSize,
+    setPageSize: (size: number) => {
+      setPageSize(size)
+      setPage(1)
+    },
   }
 }
 
@@ -154,6 +180,8 @@ export function useRemoteFile(slug: string | null) {
     project: Project | null
   }>(EMPTY_FILE)
   const [loading, setLoading] = useState(false)
+  const [resolvedSlug, setResolvedSlug] = useState<string | null>(null)
+  const [fileError, setFileError] = useState<string | null>(null)
   const reqRef = useRef(0)
   const active = isProjectsEnabled && isLoaded && !!isSignedIn && !!slug
 
@@ -161,21 +189,32 @@ export function useRemoteFile(slug: string | null) {
     async () => {
       const req = ++reqRef.current
       if (!active || !slug) {
+        setResolvedSlug(null)
+        setFileError(null)
         setState((prev) => (prev.file || prev.project ? EMPTY_FILE : prev))
         return
       }
       const had = Boolean(state.file)
+      setFileError(null)
       if (!had) setLoading(true)
       try {
         const next = await getFileMeta(getToken, slug)
         if (req !== reqRef.current) return
-        // Keep API title as-is so useDocumentTitle can detect Untitled and
-        // PATCH the real IndexedDB name up to the server.
         setState({ file: next.file, project: next.project })
-      } catch {
-        if (req === reqRef.current) setState(EMPTY_FILE)
+      } catch (error) {
+        if (req === reqRef.current) {
+          setState(EMPTY_FILE)
+          setFileError(
+            isApiError(error) && error.status === 404
+              ? null
+              : 'Could not load the online title.'
+          )
+        }
       } finally {
-        if (req === reqRef.current) setLoading(false)
+        if (req === reqRef.current) {
+          setResolvedSlug(slug)
+          setLoading(false)
+        }
       }
     },
     // state.file only gates the loading spinner — omit from deps to avoid loops
@@ -197,5 +236,13 @@ export function useRemoteFile(slug: string | null) {
     [slug, getToken]
   )
 
-  return { ...state, loading, refresh, rename }
+  const matchesSlug = state.file?.slug === slug
+  return {
+    file: matchesSlug ? state.file : null,
+    project: matchesSlug ? state.project : null,
+    loading: Boolean(active && (loading || resolvedSlug !== slug)),
+    error: active && resolvedSlug === slug ? fileError : null,
+    refresh,
+    rename,
+  }
 }

@@ -16,6 +16,7 @@ import {
   UserPlus,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Checkbox } from './ui/checkbox'
 import type { ShareType } from '@/app/iterface'
 
 export type AccessType = 'editor' | 'viewer'
@@ -213,6 +214,23 @@ export function SharePopover({
           </p>
         </div>
 
+        {!shareUrl && (
+          <div
+            role='note'
+            className={cn(
+              'rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900',
+              !forceLightMode &&
+                'dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100'
+            )}
+          >
+            <span className='font-semibold'>This is still a local draft.</span>{' '}
+            Continuing creates one online document. JsonRock stores encrypted
+            content and document metadata such as its type, access settings,
+            owner, and timestamps. A public link can be opened by anyone who has
+            it; a private link also requires the password you set.
+          </div>
+        )}
+
         {!hasPermissionToConfigure && (
           <div
             className={cn(
@@ -365,11 +383,10 @@ export function SharePopover({
                     )
               )}
             >
-              <input
-                type='checkbox'
+              <Checkbox
                 checked={previewOnly}
                 onChange={(e) => setPreviewOnly(e.target.checked)}
-                className='mt-0.5 h-4 w-4 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500'
+                className='mt-0.5'
               />
               <span className='flex flex-col gap-0.5 min-w-0'>
                 <span className='text-sm font-medium text-zinc-900 dark:text-zinc-100'>

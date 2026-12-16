@@ -2,7 +2,11 @@ import type { DocType, RemoteFile } from '@/types/library'
 
 export type TypeFilter = 'all' | DocType
 export type SortMode = 'recent' | 'oldest' | 'name'
-export type DateFilter = 'any' | 'today' | '7d' | '30d'
+export type DateFilter = 'any' | 'today' | '7d' | '30d' | 'custom'
+export interface DateRange {
+  start: string
+  end: string
+}
 
 export const FILE_SORT_LABEL: Record<SortMode, string> = {
   recent: 'Recent first',
@@ -15,6 +19,7 @@ export const FILE_DATE_LABEL: Record<DateFilter, string> = {
   today: 'Edited today',
   '7d': 'Last 7 days',
   '30d': 'Last 30 days',
+  custom: 'Custom range',
 }
 
 export const FILE_LIST_PAGE_SIZE = 5
@@ -33,6 +38,7 @@ export interface FileListFilterState {
   type: TypeFilter
   sort: SortMode
   date: DateFilter
+  dateRange: DateRange
   labelIds: string[]
 }
 
@@ -42,15 +48,25 @@ function startOfLocalDay(d = new Date()) {
 
 export function matchesDateFilter(
   updatedAt: string,
-  filter: DateFilter
+  filter: DateFilter,
+  range?: DateRange
 ): boolean {
   if (filter === 'any') return true
   const t = new Date(updatedAt).getTime()
-  if (Number.isNaN(t)) return true
+  if (Number.isNaN(t)) return filter !== 'custom'
   const now = Date.now()
   if (filter === 'today') return t >= startOfLocalDay()
   if (filter === '7d') return t >= now - 7 * 86_400_000
   if (filter === '30d') return t >= now - 30 * 86_400_000
+  if (filter === 'custom') {
+    if (!range?.start || !range.end || range.start > range.end) return false
+    const start = new Date(`${range.start}T00:00:00`)
+    const end = new Date(`${range.end}T00:00:00`)
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()))
+      return false
+    end.setDate(end.getDate() + 1)
+    return t >= start.getTime() && t < end.getTime()
+  }
   return true
 }
 
@@ -80,7 +96,7 @@ export function filterAndSortFiles(
     (f) =>
       matchesFileSearch(f, state.query) &&
       (state.type === 'all' || f.type === state.type) &&
-      matchesDateFilter(f.updatedAt, state.date) &&
+      matchesDateFilter(f.updatedAt, state.date, state.dateRange) &&
       matchesLabelFilter(f, state.labelIds)
   )
   return [...list].sort((a, b) => {

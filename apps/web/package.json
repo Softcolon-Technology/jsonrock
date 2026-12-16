@@ -7,7 +7,8 @@
     "dev": "dotenv -e .env -- sh -c 'next dev -p ${PORT:-3000}'",
     "build": "next build",
     "start": "dotenv -e .env -- sh -c 'next start -p ${PORT:-3000}'",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --experimental-strip-types --test lib/document-title.test.ts lib/lossless-json.test.ts lib/tree-copy.test.ts lib/diff-structured.test.ts lib/diff-worker.test.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.7.7",

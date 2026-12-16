@@ -2,10 +2,10 @@
 
 import { Cloud } from 'lucide-react'
 import Link from 'next/link'
-import { useMemo } from 'react'
 import { RemoteFileRow } from './remote-file-row'
 import { Button } from '../../ui/button'
 import { RolePill } from '../../ui/pill'
+import { FileListPagination } from '../../library/file-list-toolbar'
 import { pluralize } from '@/lib/library-format'
 import type { RemoteLibrary } from '@/hooks/use-remote-file'
 import type { Project, RemoteFile } from '@/types/library'
@@ -19,6 +19,11 @@ export interface RemoteFilesTabProps {
   activeSlug: string | null
   /** Slugs that also exist in this browser's IndexedDB. */
   localSlugs: Set<string>
+  page: number
+  pageSize: number
+  total: number
+  onPageChange: (page: number) => void
+  onPageSizeChange: (size: number) => void
   onRetry: () => void
   onSignIn: () => void
   onOpenFile: () => void
@@ -64,6 +69,11 @@ export function RemoteFilesTab({
   query,
   activeSlug,
   localSlugs,
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  onPageSizeChange,
   onRetry,
   onSignIn,
   onOpenFile,
@@ -74,17 +84,7 @@ export function RemoteFilesTab({
 }: RemoteFilesTabProps) {
   const q = query.trim().toLowerCase()
 
-  const { standalone, groups, total } = useMemo(() => {
-    const match = (f: RemoteFile) => !q || f.title.toLowerCase().includes(q)
-    const standalone = library.standalone.filter(match)
-    const groups = library.groups
-      .map((g) => ({ project: g.project, files: g.files.filter(match) }))
-      // While searching, hide groups with no hits; otherwise show every project.
-      .filter((g) => !q || g.files.length > 0)
-    const total =
-      standalone.length + groups.reduce((n, g) => n + g.files.length, 0)
-    return { standalone, groups, total }
-  }, [library, q])
+  const { standalone, groups } = library
 
   if (!isSignedIn) {
     return (
@@ -99,7 +99,7 @@ export function RemoteFilesTab({
       />
     )
   }
-  if (loading && library.standalone.length + library.groups.length === 0) {
+  if (loading) {
     return <Notice title='Loading remote files…' />
   }
   if (error) {
@@ -150,7 +150,7 @@ export function RemoteFilesTab({
       {(standalone.length > 0 || !q) && (
         <>
           <div className={`px-5 pb-1.5 pt-2.5 ${GROUP_LABEL}`}>
-            Standalone · {standalone.length}
+            Standalone · {standalone.length} on this page
           </div>
           {standalone.length === 0 ? (
             <p className='m-0 px-5 pb-3 text-xs text-[var(--jr-muted)]'>
@@ -176,6 +176,17 @@ export function RemoteFilesTab({
           )}
         </ProjectGroup>
       ))}
+      <div className='px-5 pb-3 pt-3'>
+        <FileListPagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          loading={loading}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+          testIdPrefix='remote-files'
+        />
+      </div>
     </div>
   )
 }
@@ -194,7 +205,7 @@ function ProjectGroup({
       <div className='flex items-center justify-between px-5 pb-1.5 pt-3.5'>
         <div className='flex min-w-0 items-center gap-2'>
           <span className={`truncate ${GROUP_LABEL}`}>
-            {project.name} · {count}
+            {project.name} · {count} on this page
           </span>
           <RolePill role={project.role} />
         </div>

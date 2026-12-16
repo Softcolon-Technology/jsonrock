@@ -20,13 +20,24 @@ export const JsonRockLoader = ({
 
 export const FullScreenLoader = () => {
   return (
-    <div className='flex h-screen w-full items-center justify-center bg-gray-50/80 dark:bg-zinc-950/80 backdrop-blur-sm fixed inset-0 z-[100]'>
-      <JsonRockLoader />
+    <div
+      role='status'
+      aria-live='polite'
+      aria-label='Loading document'
+      className='fixed inset-0 z-[100] flex h-dvh w-full flex-col items-center justify-center gap-4 bg-gray-50/95 backdrop-blur-md dark:bg-zinc-950/95'
+    >
+      <JsonRockLoader className='h-14 w-14' />
+      <span className='text-sm font-medium text-zinc-600 dark:text-zinc-300'>
+        Loading document…
+      </span>
     </div>
   )
 }
 
-export const PortalFullScreenLoader = () => {
+export const PortalFullScreenLoader = ({
+  label = 'Loading document',
+  showLabel = false,
+}: { label?: string; showLabel?: boolean } = {}) => {
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -36,8 +47,18 @@ export const PortalFullScreenLoader = () => {
   if (!mounted) return null
 
   return createPortal(
-    <div className='flex items-center justify-center bg-white/40 dark:bg-zinc-950/40 backdrop-blur-[2px] fixed top-14 inset-x-0 bottom-0 z-[100]'>
+    <div
+      role='status'
+      aria-live='polite'
+      aria-label={label}
+      className='fixed inset-0 z-[200] flex flex-col items-center justify-center gap-3 bg-white/60 backdrop-blur-[2px] dark:bg-zinc-950/60'
+    >
       <JsonRockLoader />
+      {showLabel && (
+        <span className='rounded-lg bg-[var(--jr-surface)] px-3 py-2 text-sm font-semibold text-[var(--jr-text)] shadow-sm'>
+          {label}
+        </span>
+      )}
     </div>,
     document.body
   )

@@ -5,7 +5,9 @@ import {
   ChevronRight,
   FilePlus,
   FolderPlus,
+  Link2,
   MoreHorizontal,
+  Trash2,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
@@ -34,6 +36,7 @@ export interface ProjectHeaderProps {
   onNewFile: (type: DocType) => void
   onCopyLink: () => void
   onLeave?: () => void
+  onDelete?: () => void
   /** Disable create actions while a new file is being bootstrapped. */
   creatingFile?: boolean
 }
@@ -48,6 +51,7 @@ export function ProjectHeader({
   onNewFile,
   onCopyLink,
   onLeave,
+  onDelete,
   creatingFile = false,
 }: ProjectHeaderProps) {
   const isOwner = project.role === 'owner'
@@ -64,9 +68,9 @@ export function ProjectHeader({
       setDraft(project.name)
       return
     }
-    if (!next) {
+    if (next.length < 3) {
       setDraft(project.name)
-      setError('Project name can’t be empty')
+      setError('Project name must be at least 3 characters')
       return
     }
     try {
@@ -82,9 +86,22 @@ export function ProjectHeader({
     {
       key: 'copy',
       label: 'Copy project link',
+      icon: <Link2 size={15} />,
       onSelect: onCopyLink,
       testId: 'project-copy-link',
     },
+    ...(isOwner && onDelete
+      ? [
+          {
+            key: 'delete',
+            label: 'Delete project',
+            danger: true,
+            icon: <Trash2 size={15} />,
+            onSelect: onDelete,
+            testId: 'jr-delete-project',
+          },
+        ]
+      : []),
     ...(!isOwner && onLeave
       ? [
           {
@@ -142,6 +159,7 @@ export function ProjectHeader({
             <div className='flex flex-wrap items-center gap-2.5'>
               <EditableTitle
                 variant='heading'
+                maxLength={100}
                 label='Project name'
                 value={draft}
                 onChange={setDraft}
@@ -217,7 +235,7 @@ export function ProjectHeader({
             renderTrigger={(p) => (
               <Button
                 aria-label='More project actions'
-                className='w-10 shrink-0 px-0 text-[#334155]'
+                className='w-10 shrink-0 px-0 text-[var(--jr-text-2)]'
                 data-testid='project-more-actions'
                 {...p}
               >

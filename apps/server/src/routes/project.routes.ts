@@ -6,6 +6,7 @@ import { validate } from '../utils/validator.utils'
 import {
   createInviteSchema,
   createProjectSchema,
+  deleteProjectSchema,
   inviteTokenParamsSchema,
   memberParamsSchema,
   projectIdParamsSchema,
@@ -50,7 +51,7 @@ router.post('/', validate(createProjectSchema), controller.create)
 
 router.get('/:id', validate(projectIdParamsSchema), controller.get)
 router.patch('/:id', validate(renameProjectSchema), controller.rename)
-router.delete('/:id', validate(projectIdParamsSchema), controller.remove)
+router.delete('/:id', validate(deleteProjectSchema), controller.remove)
 
 router.post(
   '/:id/invites',
