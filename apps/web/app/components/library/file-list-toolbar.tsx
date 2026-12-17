@@ -37,6 +37,7 @@ export interface FileListToolbarProps {
   /** Section heading count (total files before filter). */
   totalCount: number
   title?: string
+  hideHeading?: boolean
   /** Optional hint on the right (e.g. “Not in a project”). */
   hint?: string
   testIdPrefix?: string
@@ -68,6 +69,7 @@ export interface FileListToolbarProps {
 export function FileListToolbar({
   totalCount,
   title = 'Files',
+  hideHeading = false,
   hint,
   testIdPrefix = 'files',
   query,
@@ -102,31 +104,33 @@ export function FileListToolbar({
   )
   return (
     <div className='flex flex-wrap items-center justify-between gap-2.5'>
-      <div className='flex items-center gap-2'>
-        <h2 className='m-0 text-base font-semibold'>
-          {title}{' '}
-          <span className='font-medium text-[var(--jr-muted-2)]'>
-            · {totalCount}
-          </span>
-        </h2>
-        {onRefresh && (
-          <button
-            type='button'
-            onClick={onRefresh}
-            disabled={refreshing}
-            aria-label='Refresh files'
-            title='Refresh files'
-            data-testid={`${testIdPrefix}-refresh`}
-            className='inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--jr-muted)] hover:bg-[var(--jr-hover)] hover:text-[var(--jr-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jr-accent)] disabled:cursor-wait disabled:opacity-60'
-          >
-            <RefreshCw
-              size={16}
-              className={refreshing ? 'animate-spin' : undefined}
-              aria-hidden='true'
-            />
-          </button>
-        )}
-      </div>
+      {!hideHeading && (
+        <div className='flex items-center gap-2'>
+          <h2 className='m-0 text-base font-semibold'>
+            {title}{' '}
+            <span className='font-medium text-[var(--jr-muted-2)]'>
+              · {totalCount}
+            </span>
+          </h2>
+          {onRefresh && (
+            <button
+              type='button'
+              onClick={onRefresh}
+              disabled={refreshing}
+              aria-label='Refresh files'
+              title='Refresh files'
+              data-testid={`${testIdPrefix}-refresh`}
+              className='inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--jr-muted)] hover:bg-[var(--jr-hover)] hover:text-[var(--jr-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jr-accent)] disabled:cursor-wait disabled:opacity-60'
+            >
+              <RefreshCw
+                size={16}
+                className={refreshing ? 'animate-spin' : undefined}
+                aria-hidden='true'
+              />
+            </button>
+          )}
+        </div>
+      )}
       <div className='flex flex-wrap items-center gap-1.5 max-sm:w-full'>
         <SearchInput
           label='Search files by name or slug'

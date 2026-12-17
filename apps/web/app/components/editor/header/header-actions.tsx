@@ -1,6 +1,6 @@
 'use client'
 
-import { Home, LayoutGrid, LinkIcon, Loader2 } from 'lucide-react'
+import { FolderOpen, Home, LayoutGrid, LinkIcon, Loader2 } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { FaGithub } from 'react-icons/fa6'
@@ -14,6 +14,7 @@ export interface HeaderActionsProps {
   documentSlug: string | null
   isAutoSaving: boolean
   onOpenShare: () => void
+  onOpenFiles: () => void
   /** Same handler the old Home icon used. */
   onGoHome: () => void
 }
@@ -32,6 +33,7 @@ export function HeaderActions({
   documentSlug,
   isAutoSaving,
   onOpenShare,
+  onOpenFiles,
   onGoHome,
 }: HeaderActionsProps) {
   const shareDisabled = isAutoSaving
@@ -39,6 +41,17 @@ export function HeaderActions({
 
   return (
     <>
+      <button
+        type='button'
+        onClick={onOpenFiles}
+        className={outlineBtn}
+        aria-label='Open files'
+        title='Open files on this device or online'
+        data-testid='jr-open-files'
+      >
+        <FolderOpen size={15} aria-hidden='true' />
+        <span className='max-md:hidden'>Files</span>
+      </button>
       <Link
         href='/workspace'
         data-testid='jr-workspace-btn'

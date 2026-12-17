@@ -57,10 +57,11 @@ export default function PrivacyPolicy() {
         <ul className='list-disc ml-6 space-y-2'>
           <li>
             <b>Local drafts:</b> A new editor draft remains only in the open
-            browser tab until it is saved. Signed-in drafts are saved online
-            automatically after a meaningful edit; signed-out drafts remain
-            local until you sign in and save. A local draft may be lost on
-            refresh or tab close.
+            browser tab until it is edited. Signed-in drafts are saved online
+            automatically after a meaningful edit. Edited signed-out drafts are
+            stored in this browser&apos;s local storage and remain on this
+            device until you choose to save them online. Clearing browser data
+            removes those local copies.
           </li>
           <li>
             <b>Online saves and sharing:</b> When a document is saved or shared,
@@ -72,10 +73,10 @@ export default function PrivacyPolicy() {
             the configured password.
           </li>
           <li>
-            <b>Saved-file history on this device:</b> After an online document
-            has been opened, its decrypted content can also be cached in this
-            browser&apos;s local history for reopening. Clearing local history
-            removes that device copy; it does not delete the online document.
+            <b>Saved-file history on this device:</b> This browser may contain
+            local drafts or previously cached copies of online documents.
+            Clearing local history removes those device copies; it does not
+            delete online documents.
           </li>
           <li>
             <b>Authentication and service providers:</b> Clerk provides sign-in

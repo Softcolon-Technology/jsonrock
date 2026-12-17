@@ -12,10 +12,23 @@ export const metadata: Metadata = {
 
 interface Props {
   params: Promise<{ slug: string }>
+  searchParams: Promise<{ device?: string }>
 }
 
-export default async function EditorTextSlugPage({ params }: Props) {
+export default async function EditorTextSlugPage({
+  params,
+  searchParams,
+}: Props) {
   const resolvedParams = await params
+  if (
+    resolvedParams.slug.startsWith('local-draft-') ||
+    (await searchParams).device === '1'
+  )
+    return (
+      <Suspense fallback={<FullScreenLoader />}>
+        <EditorPage featureMode='text' />
+      </Suspense>
+    )
 
   let initialRecord: any
 
