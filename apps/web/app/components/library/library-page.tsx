@@ -1,6 +1,5 @@
 'use client'
 
-import { useAuth } from '@clerk/nextjs'
 import { Loader2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Button } from '../ui/button'
@@ -11,41 +10,25 @@ import { MoveToProjectDialog } from '../projects/move-to-project-dialog'
 import { LibraryHeader } from './library-header'
 import { ProjectsGrid } from './projects-grid'
 import { StandaloneFilesList } from './standalone-files-list'
+import { FileListSkeleton } from './file-list-table'
 import { errorMessage, useLibrary } from '@/hooks/use-library'
-import { createRemoteFile } from '@/lib/create-project-file'
+import { draftUrl } from '@/lib/draft-navigation'
+import { useRouter } from 'next/navigation'
 import type { DocType, RemoteFile } from '@/types/library'
 
 export function LibraryPage() {
-  const { getToken } = useAuth()
+  const router = useRouter()
   const lib = useLibrary()
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [moving, setMoving] = useState<RemoteFile | null>(null)
   const [deleting, setDeleting] = useState<RemoteFile | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
-  const [creatingFile, setCreatingFile] = useState(false)
+  const creatingFile = false
   const [editingSlug, setEditingSlug] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const handleNewFile = async (type: DocType) => {
-    if (creatingFile) return
-    setActionError(null)
-    setCreatingFile(true)
-    try {
-      const { file } = await createRemoteFile(getToken, type)
-      lib.prependStandalone(file)
-      setEditingSlug(file.slug)
-      window.setTimeout(() => {
-        const input = document.querySelector<HTMLInputElement>(
-          '[data-testid="file-rename-input"]'
-        )
-        input?.focus()
-        input?.select()
-      }, 0)
-    } catch (e) {
-      setActionError(errorMessage(e, 'Could not create file'))
-    } finally {
-      setCreatingFile(false)
-    }
+    router.push(draftUrl(type))
   }
 
   const confirmDelete = async () => {
@@ -118,6 +101,8 @@ export function LibraryPage() {
           <ProjectsGrid
             projects={lib.projects}
             onNewProject={() => setNewProjectOpen(true)}
+            onRefresh={() => void lib.refresh(true)}
+            refreshing={lib.refreshing}
           />
           <StandaloneFilesList
             files={lib.standalone}
@@ -135,7 +120,8 @@ export function LibraryPage() {
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
         onCreate={async (name) => {
-          await lib.createProject(name)
+          const project = await lib.createProject(name)
+          router.push(`/workspace/projects/${encodeURIComponent(project.id)}`)
         }}
       />
 
@@ -197,7 +183,7 @@ function LibrarySkeleton() {
           />
         ))}
       </div>
-      <div className='h-56 animate-pulse rounded-[14px] border border-[var(--jr-border)] bg-[var(--jr-surface)]' />
+      <FileListSkeleton />
     </div>
   )
 }
@@ -225,8 +211,8 @@ function NewProjectDialog({
 
   const submit = async () => {
     const trimmed = name.trim()
-    if (!trimmed) {
-      setError('Give your project a name')
+    if (trimmed.length < 3) {
+      setError('Project name must be at least 3 characters')
       return
     }
     setBusy(true)
@@ -263,20 +249,33 @@ function NewProjectDialog({
         <div className='flex flex-col gap-1.5 px-5 pb-2'>
           <label
             htmlFor={inputId}
-            className='text-xs font-semibold text-[#334155]'
+            className='text-xs font-semibold text-[var(--jr-text-2)]'
           >
             Project name
           </label>
           <input
             id={inputId}
             autoFocus
-            maxLength={60}
+            maxLength={100}
+            aria-describedby={`${inputId}-hint`}
+            aria-invalid={
+              name.length > 0 && name.trim().length < 3 ? true : undefined
+            }
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value)
+              setError(null)
+            }}
             placeholder='e.g. API Contracts'
             data-testid='new-project-name'
             className='h-[38px] rounded-[10px] border border-[var(--jr-border)] px-3 text-sm outline-none focus:border-[var(--jr-accent)]'
           />
+          <span
+            id={`${inputId}-hint`}
+            className='text-xs text-[var(--jr-muted)]'
+          >
+            Use at least 3 characters.
+          </span>
           {error && (
             <span role='alert' className='text-xs text-[var(--jr-danger)]'>
               {error}
@@ -286,7 +285,7 @@ function NewProjectDialog({
         <DialogFooter>
           <Button
             variant='secondary'
-            className='h-9 text-[#334155]'
+            className='h-9 text-[var(--jr-text-2)]'
             onClick={close}
             disabled={busy}
           >
@@ -296,7 +295,7 @@ function NewProjectDialog({
             type='submit'
             variant='primary'
             className='h-9'
-            disabled={busy}
+            disabled={busy || name.trim().length < 3}
             data-testid='new-project-create'
           >
             {busy ? 'Creating…' : 'Create project'}

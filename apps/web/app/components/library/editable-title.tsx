@@ -2,6 +2,7 @@
 
 import { useId, type KeyboardEvent } from 'react'
 import { cn } from '@/lib/utils'
+import { DOCUMENT_TITLE_MAX_LENGTH } from '@/lib/local-docs'
 
 export interface EditableTitleProps {
   /** Current (draft) value. */
@@ -13,7 +14,7 @@ export interface EditableTitleProps {
   label: string
   maxLength?: number
   /**
-   * `inline` — row rename: bordered input + "Press Enter to save · 18 / 60" hint.
+   * `inline` — row rename: bordered input + "Press Enter to save · 18 / 100" hint.
    * `heading` — 26px page title that looks like text until focused.
    */
   variant?: 'inline' | 'heading'
@@ -31,7 +32,7 @@ export function EditableTitle({
   onSubmit,
   onCancel,
   label,
-  maxLength = 60,
+  maxLength = DOCUMENT_TITLE_MAX_LENGTH,
   variant = 'inline',
   autoFocus,
   readOnly,

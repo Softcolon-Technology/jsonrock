@@ -7,9 +7,10 @@ const objectId = Joi.string().hex().length(24).required().messages({
 
 const inviteToken = Joi.string().min(8).max(128).required()
 
-const projectName = Joi.string().trim().min(1).max(80).required().messages({
+const projectName = Joi.string().trim().min(3).max(100).required().messages({
   'string.empty': 'Project name is required',
-  'string.max': 'Project name must not exceed 80 characters',
+  'string.min': 'Project name must be at least 3 characters',
+  'string.max': 'Project name must not exceed 100 characters',
 })
 
 export const projectIdParamsSchema = {
@@ -23,6 +24,13 @@ export const createProjectSchema = {
 export const renameProjectSchema = {
   params: Joi.object({ id: objectId }),
   body: Joi.object({ name: projectName }),
+}
+
+export const deleteProjectSchema = {
+  params: Joi.object({ id: objectId }),
+  body: Joi.object({
+    confirmationName: Joi.string().min(1).max(100).required(),
+  }).required(),
 }
 
 export const createInviteSchema = {

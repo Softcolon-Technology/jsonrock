@@ -1,10 +1,10 @@
 'use client'
 
-import { useAuth, useClerk } from '@clerk/nextjs'
+import { useClerk } from '@clerk/nextjs'
 import { Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useState } from 'react'
+import { useState, useTransition } from 'react'
 import { Button, buttonClasses } from '../ui/button'
 import { ConfirmDialog } from '../ui/confirm-dialog'
 import { AddExistingFileDialog } from './add-existing-file-dialog'
@@ -12,10 +12,10 @@ import { DangerZone } from './danger-zone'
 import { PeoplePanel } from './people-panel'
 import { ProjectFilesSection } from './project-files-section'
 import { ProjectHeader } from './project-header'
+import { FileListSkeleton } from '../library/file-list-table'
 import { errorMessage } from '@/hooks/use-library'
 import { useProject } from '@/hooks/use-project'
-import { listLibrary } from '@/lib/api/files'
-import { createRemoteFile } from '@/lib/create-project-file'
+import { draftUrl } from '@/lib/draft-navigation'
 import type { DocType, RemoteFile } from '@/types/library'
 
 const SHELL =
@@ -23,38 +23,24 @@ const SHELL =
 
 export function ProjectDetailPage({ id }: { id: string }) {
   const router = useRouter()
-  const { getToken } = useAuth()
   const { openSignIn } = useClerk()
   const p = useProject(id)
+  const [navigatingAfterDelete, startDeleteNavigation] = useTransition()
 
   const [addOpen, setAddOpen] = useState(false)
-  const [standalone, setStandalone] = useState<RemoteFile[]>([])
-  const [standaloneLoading, setStandaloneLoading] = useState(false)
+  const [deleteProjectOpen, setDeleteProjectOpen] = useState(false)
   const [movingOut, setMovingOut] = useState<RemoteFile | null>(null)
   const [deleting, setDeleting] = useState<RemoteFile | null>(null)
   const [busy, setBusy] = useState(false)
-  const [creatingFile, setCreatingFile] = useState(false)
+  const creatingFile = false
   const [editingSlug, setEditingSlug] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-
-  const openAdd = useCallback(async () => {
-    setAddOpen(true)
-    setStandaloneLoading(true)
-    try {
-      const lib = await listLibrary(getToken)
-      setStandalone(lib.standalone ?? [])
-    } catch {
-      setStandalone([])
-    } finally {
-      setStandaloneLoading(false)
-    }
-  }, [getToken])
 
   if (p.loading) {
     return (
       <main className={SHELL} aria-busy='true' data-testid='project-loading'>
         <div className='h-24 animate-pulse rounded-[14px] bg-[var(--jr-surface)]' />
-        <div className='h-72 animate-pulse rounded-[14px] bg-[var(--jr-surface)]' />
+        <FileListSkeleton />
       </main>
     )
   }
@@ -129,42 +115,25 @@ export function ProjectDetailPage({ id }: { id: string }) {
   }
 
   const handleNewFile = async (type: DocType) => {
-    if (creatingFile) return
-    setActionError(null)
-    setCreatingFile(true)
-    try {
-      const { file } = await createRemoteFile(getToken, type, project.id)
-      p.prependFile(file)
-      setEditingSlug(file.slug)
-      window.setTimeout(() => {
-        const input = document.querySelector<HTMLInputElement>(
-          '[data-testid="file-rename-input"]'
-        )
-        input?.focus()
-        input?.select()
-      }, 0)
-    } catch (e) {
-      setActionError(errorMessage(e, 'Could not create file'))
-    } finally {
-      setCreatingFile(false)
-    }
+    router.push(draftUrl(type, project.id))
   }
 
   return (
     <main data-testid='project-detail-page' className={SHELL}>
       <ProjectHeader
         project={project}
-        fileCount={files.length}
+        fileCount={project.fileCount}
         memberCount={members.length}
         pendingInviteCount={invites.length}
         onRename={p.rename}
-        onAddExisting={() => void openAdd()}
+        onAddExisting={() => setAddOpen(true)}
         onNewFile={(type) => void handleNewFile(type)}
         creatingFile={creatingFile}
         onCopyLink={() =>
           void navigator.clipboard?.writeText(window.location.href)
         }
         onLeave={!isOwner ? () => void run(leave) : undefined}
+        onDelete={isOwner ? () => setDeleteProjectOpen(true) : undefined}
       />
 
       {actionError && (
@@ -199,15 +168,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
             onEditingEnd={() => setEditingSlug(null)}
             onLabelsUpdated={p.patchFileLabels}
           />
-          {isOwner && (
-            <DangerZone
-              fileCount={files.length}
-              onDelete={async () => {
-                await p.destroy()
-                router.push('/workspace')
-              }}
-            />
-          )}
         </section>
 
         <PeoplePanel
@@ -222,11 +182,24 @@ export function ProjectDetailPage({ id }: { id: string }) {
         />
       </div>
 
+      {isOwner && (
+        <DangerZone
+          open={deleteProjectOpen}
+          onClose={() => setDeleteProjectOpen(false)}
+          fileCount={project.fileCount}
+          projectName={project.name}
+          navigating={navigatingAfterDelete}
+          onDelete={async (confirmationName) => {
+            await p.destroy(confirmationName)
+            startDeleteNavigation(() => router.push('/workspace'))
+          }}
+        />
+      )}
+
       <AddExistingFileDialog
         open={addOpen}
         projectName={project.name}
-        files={standalone}
-        loading={standaloneLoading}
+        revision={files}
         onClose={() => setAddOpen(false)}
         onAdd={async (slugs) => {
           for (const slug of slugs) await p.moveFile(slug, project.id)

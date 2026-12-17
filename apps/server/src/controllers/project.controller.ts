@@ -39,7 +39,11 @@ export class ProjectController {
 
   get = handle('Get project', async (userId, req, res) => {
     res.json(
-      await projectService.getProjectDetail(req.params.id as string, userId)
+      await projectService.getProjectDetail(
+        req.params.id as string,
+        userId,
+        req.query.includeFiles !== 'false'
+      )
     )
   })
 
@@ -53,7 +57,11 @@ export class ProjectController {
   })
 
   remove = handle('Delete project', async (userId, req, res) => {
-    await projectService.deleteProject(req.params.id as string, userId)
+    await projectService.deleteProject(
+      req.params.id as string,
+      userId,
+      req.body.confirmationName
+    )
     res.json({ ok: true })
   })
 

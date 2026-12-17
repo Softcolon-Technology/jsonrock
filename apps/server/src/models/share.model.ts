@@ -7,8 +7,9 @@ export type ShareType = 'json' | 'text' | 'markdown' | 'html'
 
 export interface IShareLink extends Document {
   slug: string
+  createRequestId?: string
   ownerId?: string // Clerk User ID
-  /** Optional display title shown in the Library (max 60 chars). */
+  /** Optional display title shown in the Library (max 100 chars). */
   title?: string
   /** Project this share belongs to; null/missing = standalone. */
   projectId?: Types.ObjectId | null
@@ -45,7 +46,8 @@ const ShareLinkSchema: Schema = new Schema(
   {
     slug: { type: String, required: true, unique: true },
     ownerId: { type: String },
-    title: { type: String, maxlength: 60, trim: true },
+    createRequestId: { type: String },
+    title: { type: String, maxlength: 100, trim: true },
     projectId: {
       type: Schema.Types.ObjectId,
       ref: 'Project',
@@ -88,6 +90,13 @@ ShareLinkSchema.index(
 )
 
 ShareLinkSchema.index({ ownerId: 1, updatedAt: -1 })
+ShareLinkSchema.index(
+  { ownerId: 1, createRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { createRequestId: { $type: 'string' } },
+  }
+)
 
 export default mongoose.model<IShareLink>(
   'ShareLink',

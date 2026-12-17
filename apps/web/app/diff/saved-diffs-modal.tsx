@@ -11,6 +11,8 @@ import {
   FolderOpen,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Dialog } from '../components/ui/dialog'
+import { ConfirmDialog } from '../components/ui/confirm-dialog'
 import {
   getAllDiffs,
   deleteDiff,
@@ -21,7 +23,7 @@ import {
 interface SavedDiffsModalProps {
   isOpen: boolean
   onClose: () => void
-  onLoad: (diff: DiffRecord) => void
+  onLoad: (diff: DiffRecord) => boolean
 }
 
 export default function SavedDiffsModal({
@@ -34,14 +36,20 @@ export default function SavedDiffsModal({
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editName, setEditName] = useState('')
   const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<DiffRecord | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   const loadDiffs = useCallback(async () => {
     setIsLoading(true)
+    setError(null)
     try {
       const all = await getAllDiffs()
       setDiffs(all)
     } catch (e) {
       console.error('Failed to load diffs:', e)
+      setError(
+        'Could not load saved comparisons. Check browser storage and try again.'
+      )
     } finally {
       setIsLoading(false)
     }
@@ -60,6 +68,7 @@ export default function SavedDiffsModal({
       setDiffs((prev) => prev.filter((d) => d.id !== id))
     } catch (e) {
       console.error('Failed to delete diff:', e)
+      setError('Could not delete this comparison. Try again.')
     } finally {
       setDeletingId(null)
     }
@@ -79,8 +88,17 @@ export default function SavedDiffsModal({
           d.id === editingId ? { ...d, name: editName.trim() } : d
         )
       )
+      const renamedId = editingId
+      requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLButtonElement>(
+            `[data-diff-open-id="${renamedId}"]`
+          )
+          ?.focus()
+      })
     } catch (e) {
       console.error('Failed to rename diff:', e)
+      setError('Could not rename this comparison. Try again.')
     } finally {
       setEditingId(null)
       setEditName('')
@@ -117,21 +135,11 @@ export default function SavedDiffsModal({
 
   return (
     <>
-      {/* Backdrop */}
-      <div
-        className='fixed inset-0 bg-black/50 backdrop-blur-sm z-[100] transition-opacity duration-200'
-        onClick={onClose}
-      />
-
-      {/* Modal */}
-      <div
-        className={cn(
-          'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[101]',
-          'w-[95vw] max-w-lg max-h-[80vh] flex flex-col',
-          'bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl',
-          'border border-zinc-200 dark:border-zinc-800',
-          'animate-in zoom-in-95 fade-in duration-200'
-        )}
+      <Dialog
+        open={isOpen && !pendingDelete}
+        onClose={onClose}
+        labelledBy='saved-comparisons-title'
+        className='max-w-lg max-h-[80vh]'
       >
         {/* Header */}
         <div className='flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0'>
@@ -143,7 +151,10 @@ export default function SavedDiffsModal({
               />
             </div>
             <div>
-              <h2 className='text-lg font-semibold text-zinc-900 dark:text-zinc-100'>
+              <h2
+                id='saved-comparisons-title'
+                className='text-lg font-semibold text-zinc-900 dark:text-zinc-100'
+              >
                 Saved Comparisons
               </h2>
               <p className='text-xs text-zinc-500 dark:text-zinc-400'>
@@ -162,6 +173,18 @@ export default function SavedDiffsModal({
 
         {/* Content */}
         <div className='flex-1 overflow-y-auto px-4 py-3 min-h-0'>
+          {error && (
+            <p role='alert' className='mb-3 text-sm text-red-600'>
+              {error}{' '}
+              <button
+                type='button'
+                onClick={() => void loadDiffs()}
+                className='underline'
+              >
+                Retry
+              </button>
+            </p>
+          )}
           {isLoading ? (
             <div className='flex items-center justify-center py-16'>
               <div className='w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin' />
@@ -179,8 +202,8 @@ export default function SavedDiffsModal({
                 No saved comparisons yet
               </p>
               <p className='text-xs text-zinc-400 dark:text-zinc-500 mt-1 max-w-[240px]'>
-                Compare two JSONs and click "Save" to store them locally for
-                later.
+                Compare two texts and choose Save on device to keep them in this
+                browser for later.
               </p>
             </div>
           ) : (
@@ -196,10 +219,7 @@ export default function SavedDiffsModal({
                     'transition-all duration-150 cursor-pointer'
                   )}
                   onClick={() => {
-                    if (editingId !== diff.id) {
-                      onLoad(diff)
-                      onClose()
-                    }
+                    if (editingId !== diff.id && onLoad(diff)) onClose()
                   }}
                 >
                   <div className='px-4 py-3'>
@@ -223,34 +243,42 @@ export default function SavedDiffsModal({
                           />
                           <button
                             onClick={handleRenameSave}
+                            aria-label='Save comparison name'
                             className='p-1 rounded-md text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-colors'
                           >
                             <Check size={14} />
                           </button>
                         </div>
                       ) : (
-                        <span className='text-sm font-medium text-zinc-800 dark:text-zinc-200 truncate'>
+                        <button
+                          type='button'
+                          data-diff-open-id={diff.id}
+                          aria-label={`Open ${diff.name}`}
+                          className='truncate rounded text-left text-sm font-medium text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:text-zinc-200'
+                        >
                           {diff.name}
-                        </span>
+                        </button>
                       )}
 
                       {/* Actions */}
                       <div
-                        className='flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0'
+                        className='flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity shrink-0'
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
                           onClick={() => handleRenameStart(diff)}
                           className='p-1 rounded-md text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors'
                           title='Rename'
+                          aria-label={`Rename ${diff.name}`}
                         >
                           <Pencil size={13} />
                         </button>
                         <button
-                          onClick={() => handleDelete(diff.id!)}
+                          onClick={() => setPendingDelete(diff)}
                           disabled={deletingId === diff.id}
                           className='p-1 rounded-md text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors disabled:opacity-50'
                           title='Delete'
+                          aria-label={`Delete ${diff.name}`}
                         >
                           <Trash2 size={13} />
                         </button>
@@ -282,10 +310,24 @@ export default function SavedDiffsModal({
         {/* Footer */}
         <div className='px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 shrink-0'>
           <p className='text-[11px] text-zinc-400 dark:text-zinc-500 text-center'>
-            All comparisons are stored locally in your browser
+            Saved comparisons stay in this browser and do not sync across
+            devices.
           </p>
         </div>
-      </div>
+      </Dialog>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title='Delete comparison?'
+        description={`“${pendingDelete?.name ?? ''}” will be removed from this browser.`}
+        confirmLabel='Delete'
+        variant='danger'
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const id = pendingDelete?.id
+          setPendingDelete(null)
+          if (id !== undefined) void handleDelete(id)
+        }}
+      />
     </>
   )
 }

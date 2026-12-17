@@ -22,6 +22,10 @@ import { TableHeader } from '@tiptap/extension-table-header'
 import { Extension, Mark, mergeAttributes } from '@tiptap/core'
 import { ReactNodeViewRenderer } from '@tiptap/react'
 import { CodeBlockComponent } from './editor/CodeBlockComponent'
+import { FileSearch } from './editor/file-search'
+import './editor/file-search.css'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import Cookies from 'js-cookie'
 
 const getCookieComments = (slug: string) => {
@@ -66,6 +70,43 @@ import {
   Download,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+
+const searchHighlightKey = new PluginKey<DecorationSet>(
+  'file-search-highlights'
+)
+const SearchHighlight = Extension.create({
+  name: 'fileSearchHighlights',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: searchHighlightKey,
+        state: {
+          init: () => DecorationSet.empty,
+          apply(transaction, previous) {
+            const ranges = transaction.getMeta(searchHighlightKey) as
+              | { from: number; to: number; active: boolean }[]
+              | undefined
+            if (ranges)
+              return DecorationSet.create(
+                transaction.doc,
+                ranges.map(({ from, to, active }) =>
+                  Decoration.inline(from, to, {
+                    class: active
+                      ? 'jr-search-match jr-search-match-active'
+                      : 'jr-search-match',
+                  })
+                )
+              )
+            return transaction.docChanged
+              ? previous.map(transaction.mapping, transaction.doc)
+              : previous
+          },
+        },
+        props: { decorations: (state) => searchHighlightKey.getState(state) },
+      }),
+    ]
+  },
+})
 
 // Define FontSize Extension
 declare module '@tiptap/core' {
@@ -546,6 +587,7 @@ const Toolbar = ({
   onToggleFullScreen,
   isCurrentUserOwner,
   slug,
+  searchControl,
 }: {
   editor: Editor | null
   forceLightMode?: boolean
@@ -553,6 +595,7 @@ const Toolbar = ({
   onToggleFullScreen: () => void
   isCurrentUserOwner: boolean
   slug?: string | null
+  searchControl: React.ReactNode
 }) => {
   const [isTextColorOpen, setIsTextColorOpen] = React.useState(false)
   const [isHighlightColorOpen, setIsHighlightColorOpen] = React.useState(false)
@@ -1015,6 +1058,7 @@ const Toolbar = ({
       <div className='flex-1' />
       <div className='pr-1 flex items-center gap-1'>
         <ToolbarDivider forceLightMode={forceLightMode} />
+        {searchControl}
         <ToolbarButton
           onClick={() => {
             if (editor && slug) {
@@ -1255,6 +1299,7 @@ const RichTextEditor = ({
       }),
       TiptapImage,
       TabKey,
+      SearchHighlight,
       Table.configure({
         resizable: true,
         HTMLAttributes: {
@@ -1341,6 +1386,25 @@ const RichTextEditor = ({
     onTransaction: () => forceUpdate({}),
   })
 
+  const searchDocument = React.useMemo(() => {
+    let text = ''
+    const positions: number[] = []
+    editor?.state.doc.descendants((node, pos) => {
+      if (node.isTextblock && text.length) {
+        text += '\n'
+        positions.push(-1)
+      }
+      if (node.isText && node.text) {
+        text += node.text
+        for (let i = 0; i < node.text.length; i++) positions.push(pos + i)
+      } else if (node.type.name === 'hardBreak') {
+        text += '\n'
+        positions.push(pos)
+      }
+    })
+    return { text, positions }
+  }, [editor, content, remoteContent])
+
   // Handle Remote Updates
   React.useEffect(() => {
     if (remoteContent && editor) {
@@ -1367,6 +1431,35 @@ const RichTextEditor = ({
     }
   }, [editor])
 
+  const searchControl = (
+    <FileSearch
+      text={searchDocument.text}
+      onHighlights={(matches, active) => {
+        if (!editor || editor.isDestroyed) return
+        const ranges = matches.flatMap((match, index) => {
+          const from = searchDocument.positions[match.start]
+          const last = searchDocument.positions[match.end - 1]
+          return from === undefined ||
+            last === undefined ||
+            from < 0 ||
+            last < 0
+            ? []
+            : [{ from, to: last + 1, active: index === active }]
+        })
+        editor.view.dispatch(
+          editor.state.tr.setMeta(searchHighlightKey, ranges)
+        )
+        if (active >= 0)
+          requestAnimationFrame(() => {
+            if (!editor.isDestroyed)
+              editor.view.dom
+                .querySelector('.jr-search-match-active')
+                ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+          })
+      }}
+    />
+  )
+
   return (
     <div
       ref={wrapperRef}
@@ -1384,7 +1477,13 @@ const RichTextEditor = ({
           onToggleFullScreen={toggleFullScreen}
           isCurrentUserOwner={isCurrentUserOwner}
           slug={slug}
+          searchControl={searchControl}
         />
+      )}
+      {readOnly && (
+        <div className='flex justify-end border-b border-[var(--jr-border)] px-2 py-1'>
+          {searchControl}
+        </div>
       )}
 
       {activeCommentPopup &&
@@ -1538,7 +1637,7 @@ const RichTextEditor = ({
         )}
         <div
           ref={containerRef}
-          className='w-full min-h-full pl-12 pr-6 py-8 md:px-16 md:py-12 lg:px-24 lg:py-16 cursor-text'
+          className='w-full min-h-full px-4 py-6 sm:px-8 md:px-12 md:py-10 lg:px-24 lg:py-16 cursor-text'
         >
           <EditorContent editor={editor} />
         </div>

@@ -34,7 +34,8 @@ export function HeaderActions({
   onOpenShare,
   onGoHome,
 }: HeaderActionsProps) {
-  const shareDisabled = !documentSlug || isAutoSaving
+  const shareDisabled = isAutoSaving
+  const isLocalDraft = !documentSlug
 
   return (
     <>
@@ -56,17 +57,17 @@ export function HeaderActions({
         disabled={shareDisabled}
         className={outlineBtn}
         title={
-          !documentSlug
-            ? 'Save document first to share'
-            : isAutoSaving
-              ? 'Saving changes...'
+          isAutoSaving
+            ? 'Saving changes...'
+            : isLocalDraft
+              ? 'Save this local draft online and choose who can access it'
               : 'Share Link'
         }
         aria-label={
-          !documentSlug
-            ? 'Share Link (disabled - save document first)'
-            : isAutoSaving
-              ? 'Saving changes...'
+          isAutoSaving
+            ? 'Saving changes...'
+            : isLocalDraft
+              ? 'Save online'
               : 'Share Link'
         }
       >
@@ -75,7 +76,9 @@ export function HeaderActions({
         ) : (
           <LinkIcon size={15} aria-hidden='true' />
         )}
-        <span className='max-md:hidden'>Share</span>
+        <span className='max-md:hidden'>
+          {isLocalDraft ? 'Save online' : 'Share'}
+        </span>
       </button>
 
       <div

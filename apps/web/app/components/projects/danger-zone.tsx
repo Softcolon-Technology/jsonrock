@@ -1,70 +1,94 @@
 'use client'
 
-import { useState } from 'react'
-import { Button } from '../ui/button'
+import { useId, useState } from 'react'
 import { ConfirmDialog } from '../ui/confirm-dialog'
+import { PortalFullScreenLoader } from '../Loader'
 import { pluralize } from '@/lib/library-format'
 
 export interface DangerZoneProps {
   fileCount: number
-  onDelete: () => Promise<void>
+  projectName: string
+  navigating?: boolean
+  open: boolean
+  onClose: () => void
+  onDelete: (confirmationName: string) => Promise<void>
 }
 
-export function DangerZone({ fileCount, onDelete }: DangerZoneProps) {
-  const [open, setOpen] = useState(false)
+export function DangerZone({
+  fileCount,
+  projectName,
+  navigating = false,
+  open,
+  onClose,
+  onDelete,
+}: DangerZoneProps) {
+  const inputId = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmation, setConfirmation] = useState('')
+  const matches = confirmation === projectName
+  const deleting = busy || navigating
 
   return (
-    <div
-      data-testid='danger-zone'
-      className='mt-5 flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-[var(--jr-border)] bg-[var(--jr-surface)] px-[18px] py-4'
-    >
-      <div className='flex flex-col gap-[3px]'>
-        <div className='font-semibold'>Delete project</div>
-        <div className='text-[13px] text-[var(--jr-muted)]'>
-          Removes all {pluralize(fileCount, 'remote file')}, members and pending
-          invites. Local copies on your device are cleared too.
-        </div>
-        {error && (
-          <div role='alert' className='text-[13px] text-[var(--jr-danger)]'>
-            {error}
-          </div>
-        )}
-      </div>
-      <Button
-        variant='danger-outline'
-        className='h-[38px] px-3.5'
-        onClick={() => setOpen(true)}
-        data-testid='jr-delete-project'
-      >
-        Delete project…
-      </Button>
-
+    <>
       <ConfirmDialog
         open={open}
         variant='danger'
         testId='delete-project-dialog'
         title='Delete this project?'
-        description={`This permanently removes ${pluralize(fileCount, 'remote file')}, all members and pending invites. This can’t be undone.`}
+        description={`This permanently removes ${pluralize(fileCount, 'remote file')}, all members and pending invites, and clears local copies on this device. This can’t be undone.`}
         confirmLabel='Delete project'
-        busy={busy}
-        onCancel={() => setOpen(false)}
+        busy={deleting}
+        confirmDisabled={!matches}
+        onCancel={() => {
+          onClose()
+          setConfirmation('')
+          setError(null)
+        }}
         onConfirm={async () => {
+          if (!matches || busy) return
           setBusy(true)
           setError(null)
           try {
-            await onDelete()
+            await onDelete(confirmation)
           } catch (e) {
             setError(
               e instanceof Error ? e.message : 'Could not delete project'
             )
-            setOpen(false)
           } finally {
             setBusy(false)
           }
         }}
-      />
-    </div>
+      >
+        <label htmlFor={inputId} className='text-sm text-[var(--jr-text)]'>
+          Type <strong className='break-all'>{projectName}</strong> to confirm.
+        </label>
+        <input
+          id={inputId}
+          type='text'
+          value={confirmation}
+          onChange={(event) => {
+            setConfirmation(event.target.value)
+            setError(null)
+          }}
+          disabled={busy}
+          autoComplete='off'
+          spellCheck={false}
+          data-testid='delete-project-name'
+          className='h-10 w-full rounded-lg border border-[var(--jr-border)] bg-[var(--jr-bg)] px-3 text-sm text-[var(--jr-text)] outline-none focus:border-[var(--jr-accent)] focus:ring-2 focus:ring-[var(--jr-accent)]/30'
+        />
+        {error && (
+          <p role='alert' className='m-0 text-sm text-[var(--jr-danger)]'>
+            {error}
+          </p>
+        )}
+      </ConfirmDialog>
+      {deleting && (
+        <PortalFullScreenLoader
+          label={navigating ? 'Opening Workspace…' : 'Deleting project…'}
+          showLabel
+        />
+      )}
+    </>
   )
 }

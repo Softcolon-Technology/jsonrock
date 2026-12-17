@@ -4,14 +4,9 @@ import { useAuth } from '@clerk/nextjs'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isApiError } from '@/lib/api/client'
 import { deleteFile, moveFile, renameFile } from '@/lib/api/files'
-import {
-  fetchCachedLibrary,
-  invalidateRemoteLibrary,
-  peekCachedLibrary,
-} from '@/lib/api/library-cache'
-import { createProject } from '@/lib/api/projects'
+import { invalidateRemoteLibrary } from '@/lib/api/library-cache'
+import { createProject, listProjects } from '@/lib/api/projects'
 import { deleteLocalDocumentBySlug } from '@/lib/local-docs'
-import { mergeLocalTitlesOntoRemote } from '@/lib/merge-local-titles'
 import { getSocket } from '@/lib/socket'
 import {
   normalizeProject,
@@ -31,30 +26,24 @@ export function errorMessage(error: unknown, fallback: string): string {
 export function useLibrary() {
   const { getToken, isLoaded, isSignedIn, userId } = useAuth()
   const cacheKey = userId ?? ''
-  const cached = peekCachedLibrary(cacheKey)
-  const [data, setData] = useState<LibraryData>(() =>
-    cached
-      ? { standalone: cached.standalone, projects: cached.projects }
-      : EMPTY
-  )
-  const [loading, setLoading] = useState(() => !cached)
+  // The in-memory cache is browser-local and may differ from the server's.
+  // Hydrate with the same initial tree on both sides, then read it in refresh.
+  const [data, setData] = useState<LibraryData>(EMPTY)
+  const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const hasDataRef = useRef(!!cached)
+  const hasDataRef = useRef(false)
   hasDataRef.current = data.standalone.length > 0 || data.projects.length > 0
 
   const refresh = useCallback(
     async (force = false) => {
       setError(null)
-      if (hasDataRef.current) setRefreshing(true)
+      if (force || hasDataRef.current) setRefreshing(true)
       else setLoading(true)
       try {
-        // One shared /files request — projects come embedded (no second /projects call).
-        const lib = await fetchCachedLibrary(getToken, cacheKey, force)
-        // Overlay IndexedDB names onto Untitled API titles for the standalone list.
-        const standalone = await mergeLocalTitlesOntoRemote(lib.standalone)
-        setData({ standalone, projects: lib.projects })
+        const lib = await listProjects(getToken)
+        setData((current) => ({ ...current, projects: lib.projects }))
       } catch (e) {
         setError(errorMessage(e, 'Could not load your library'))
       } finally {
@@ -62,7 +51,7 @@ export function useLibrary() {
         setRefreshing(false)
       }
     },
-    [getToken, cacheKey]
+    [getToken]
   )
 
   useEffect(() => {
@@ -112,14 +101,9 @@ export function useLibrary() {
 
   const rename = useCallback(
     async (slug: string, title: string) => {
-      await renameFile(getToken, slug, title)
+      const result = await renameFile(getToken, slug, title)
       invalidateRemoteLibrary()
-      setData((d) => ({
-        ...d,
-        standalone: d.standalone.map((f) =>
-          f.slug === slug ? { ...f, title } : f
-        ),
-      }))
+      return result.file
     },
     [getToken]
   )
@@ -135,16 +119,16 @@ export function useLibrary() {
       }))
       setRefreshing(true)
       try {
-        const lib = await fetchCachedLibrary(getToken, cacheKey, true)
+        const lib = await listProjects(getToken)
         setData({
-          standalone: lib.standalone,
+          standalone: [],
           projects: lib.projects,
         })
       } finally {
         setRefreshing(false)
       }
     },
-    [getToken, cacheKey]
+    [getToken]
   )
 
   /** Deletes the remote copy, then the local IndexedDB copy. */

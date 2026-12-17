@@ -1,8 +1,16 @@
 'use client'
 
 import { ChevronDown, Loader2, Plus } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { cn } from '@/lib/utils'
+import { Checkbox } from '../../ui/checkbox'
 
 export interface NewMenuItem {
   id: string
@@ -16,10 +24,12 @@ export interface NewDocumentMenuProps {
   items: NewMenuItem[]
   /** id of the item the primary "New" button opens (current document type). */
   primaryId: string
+  /** Optional type created by the primary button when the current view isn't a document. */
+  primaryActionId?: string
   /** Fallback navigation (signed out, or Diff). */
   onNavigate: (href: string) => void
   /**
-   * Signed-in create: build a real Library file then open it (with rename focus).
+   * Resolve a local draft route. This callback must not create a Library file.
    * Return the URL to navigate to, or null to fall back to onNavigate.
    */
   onCreateFile?: (item: NewMenuItem) => Promise<string | null>
@@ -31,12 +41,13 @@ export interface NewDocumentMenuProps {
 }
 
 const btnBase =
-  'h-9 cursor-pointer border-0 bg-[var(--jr-accent)] text-white transition-colors hover:bg-[var(--jr-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jr-accent)] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-950 disabled:cursor-wait disabled:opacity-80'
+  'h-9 cursor-pointer border-0 bg-[var(--jr-accent)] text-white transition-colors hover:bg-[var(--jr-accent-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white disabled:cursor-wait disabled:opacity-80'
 
 /** Green split button: `New` (current type) + chevron menu of document types. */
 export function NewDocumentMenu({
   items,
   primaryId,
+  primaryActionId,
   onNavigate,
   onCreateFile,
   projectId,
@@ -46,8 +57,41 @@ export function NewDocumentMenu({
 }: NewDocumentMenuProps) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number
+    top: number
+    width: number
+    maxHeight: number
+  } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const updatePosition = () => {
+      const rect = rootRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const padding = 8
+      const width = Math.min(264, window.innerWidth - padding * 2)
+      const top = rect.bottom + padding
+      setMenuPosition({
+        left: Math.max(
+          padding,
+          Math.min(rect.right - width, window.innerWidth - width - padding)
+        ),
+        top,
+        width,
+        maxHeight: Math.max(0, window.innerHeight - top - padding),
+      })
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -105,7 +149,8 @@ export function NewDocumentMenu({
     }
   }
 
-  const primary = items.find((i) => i.id === primaryId) ?? items[0]
+  const primary =
+    items.find((i) => i.id === (primaryActionId ?? primaryId)) ?? items[0]
 
   return (
     <div ref={rootRef} className='relative inline-flex'>
@@ -151,7 +196,17 @@ export function NewDocumentMenu({
           id={menuId}
           role='menu'
           data-testid='jr-new-menu'
-          className='absolute right-0 top-11 z-[60] flex w-[264px] flex-col rounded-[14px] border border-[var(--jr-border)] bg-[var(--jr-surface)] p-1.5 text-[var(--jr-text)] shadow-[0_16px_40px_rgba(15,23,42,0.16)] dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100'
+          style={
+            menuPosition
+              ? {
+                  left: menuPosition.left,
+                  top: menuPosition.top,
+                  width: menuPosition.width,
+                  maxHeight: menuPosition.maxHeight,
+                }
+              : { visibility: 'hidden' }
+          }
+          className='fixed z-[60] flex flex-col overflow-y-auto overscroll-contain rounded-[14px] border border-[var(--jr-border)] bg-[var(--jr-surface)] p-1.5 text-[var(--jr-text)] shadow-[0_16px_40px_rgba(15,23,42,0.16)] dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100'
         >
           <div className='px-2.5 pb-1.5 pt-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--jr-muted-2)]'>
             Create new
@@ -164,7 +219,7 @@ export function NewDocumentMenu({
               data-testid={`jr-new-item-${item.id}`}
               onClick={() => void go(item)}
               className={cn(
-                'flex h-10 cursor-pointer items-center gap-2.5 rounded-[9px] border-0 bg-transparent px-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--jr-hover)] focus-visible:bg-[var(--jr-hover)] focus-visible:outline-none dark:hover:bg-zinc-900 dark:focus-visible:bg-zinc-900',
+                'flex h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-[9px] border-0 bg-transparent px-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--jr-hover)] focus-visible:bg-[var(--jr-hover)] focus-visible:outline-none dark:hover:bg-zinc-900 dark:focus-visible:bg-zinc-900',
                 item.id === primaryId && 'bg-[var(--jr-bg)] dark:bg-zinc-900'
               )}
             >
@@ -176,12 +231,11 @@ export function NewDocumentMenu({
           ))}
           {projectId && projectName ? (
             <label className='mx-1 mt-1.5 flex cursor-pointer items-start gap-2.5 border-t border-[var(--jr-border)] px-1.5 pb-1.5 pt-2.5 dark:border-zinc-800'>
-              <input
-                type='checkbox'
+              <Checkbox
                 data-testid='jr-save-into-project'
                 checked={saveIntoProject}
                 onChange={(e) => onSaveIntoProjectChange(e.target.checked)}
-                className='mt-0.5 h-4 w-4 accent-[var(--jr-accent)]'
+                className='mt-0.5'
               />
               <span className='flex min-w-0 flex-col gap-px'>
                 <span className='truncate text-[13px] font-semibold'>

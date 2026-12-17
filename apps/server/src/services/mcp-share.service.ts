@@ -23,7 +23,7 @@ import {
 import { buildShareUrl } from '../mcp/urls'
 
 const MAX_CONTENT_CHARS = 1_500_000
-const TITLE_MAX = 60
+const TITLE_MAX = 100
 
 const DEFAULT_TITLE: Record<ShareType, string> = {
   json: 'Untitled JSON',
@@ -51,7 +51,7 @@ export interface CreateMcpShareInput {
   access?: ShareAccessType
   previewOnly?: boolean
   password?: string
-  /** Library display title (max 60). Defaults by type when omitted. */
+  /** Library display title (max 100). Defaults by type when omitted. */
   title?: string
   /** Attach the new file to this project (must be a member with editor+). */
   projectId?: string
@@ -528,8 +528,10 @@ export class McpShareService {
   async createProject(userId: string, name: string): Promise<string> {
     const trimmed = name.trim()
     if (!trimmed) throw new McpShareError('Project name is required.')
-    if (trimmed.length > 80) {
-      throw new McpShareError('Project name must be 80 characters or fewer.')
+    if (trimmed.length < 3)
+      throw new McpShareError('Project name must be at least 3 characters.')
+    if (trimmed.length > 100) {
+      throw new McpShareError('Project name must be 100 characters or fewer.')
     }
     try {
       const project = await projectService.createProject(userId, trimmed)

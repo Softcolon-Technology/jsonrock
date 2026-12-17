@@ -49,10 +49,10 @@ export function FilesModal(props: FilesModalProps) {
   const titleId = useId()
   const { getToken, isSignedIn } = useAuth()
   const { openSignIn } = useClerk()
-  const library = useRemoteLibrary(isOpen)
 
   const [tab, setTab] = useState<TabId>('device')
   const [query, setQuery] = useState('')
+  const library = useRemoteLibrary(isOpen, query)
   const [moving, setMoving] = useState<RemoteFile | null>(null)
   const [deleting, setDeleting] = useState<RemoteFile | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -93,9 +93,7 @@ export function FilesModal(props: FilesModalProps) {
     () => new Set(documents.map((d) => d.slug)),
     [documents]
   )
-  const remoteCount =
-    library.standalone.length +
-    library.groups.reduce((n, g) => n + g.files.length, 0)
+  const remoteCount = library.total
 
   const handleRename = useCallback(
     async (file: RemoteFile, title: string) => {
@@ -237,6 +235,11 @@ export function FilesModal(props: FilesModalProps) {
               query={query}
               activeSlug={activeSlug}
               localSlugs={localSlugs}
+              page={library.page}
+              pageSize={library.pageSize}
+              total={library.total}
+              onPageChange={library.setPage}
+              onPageSizeChange={library.setPageSize}
               onRetry={() => void library.refresh(true)}
               onSignIn={() => openSignIn()}
               onOpenFile={onClose}

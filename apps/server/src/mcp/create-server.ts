@@ -26,9 +26,9 @@ const accessSchema = z
 
 const titleSchema = z
   .string()
-  .max(60)
+  .max(100)
   .optional()
-  .describe('Library display title (max 60). Defaults to Untitled … by type.')
+  .describe('Library display title (max 100). Defaults to Untitled … by type.')
 
 const projectIdRequired = z
   .string()
@@ -151,7 +151,12 @@ export function createJsonRockMcpServer(auth: McpAuthContext): McpServer {
       description:
         'Create an empty project. Returns project id — pass it to create_file as project_id.',
       inputSchema: {
-        name: z.string().min(1).max(80).describe('Project display name'),
+        name: z
+          .string()
+          .trim()
+          .min(3)
+          .max(100)
+          .describe('Project display name'),
       },
       annotations: {
         title: 'Create project',

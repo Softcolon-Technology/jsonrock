@@ -47,7 +47,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       >
         <header
           data-testid='workspace-topbar'
-          className='box-border flex h-[60px] flex-wrap items-center justify-between gap-6 border-b border-[var(--jr-border)] bg-[var(--jr-surface)] px-7 max-sm:h-auto max-sm:gap-3 max-sm:px-4 max-sm:py-2.5'
+          className='sticky top-0 z-40 box-border flex h-[60px] flex-wrap items-center justify-between gap-6 border-b border-[var(--jr-border)] bg-[var(--jr-surface)] px-7 max-sm:h-auto max-sm:gap-3 max-sm:px-4 max-sm:py-2.5'
         >
           <div className='flex items-center gap-7 max-sm:gap-4'>
             <Link
@@ -56,11 +56,18 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               className='flex items-center gap-2 no-underline'
             >
               <Image
+                src='/jsonrock-loader.svg'
+                alt=''
+                width={24}
+                height={24}
+                className='h-6 w-6 sm:hidden'
+              />
+              <Image
                 src={logoSrc}
                 alt='JsonRock'
                 width={120}
                 height={24}
-                className='h-6 w-auto'
+                className='hidden h-6 w-auto sm:block'
                 priority
               />
             </Link>

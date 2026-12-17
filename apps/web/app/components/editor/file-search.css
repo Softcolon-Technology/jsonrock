@@ -1,0 +1,4 @@
+.jr-search-match { background-color: #fde68a; color: inherit; }
+.jr-search-match-active { background-color: #fb923c; color: inherit; outline: 1px solid #c2410c; }
+.dark .jr-search-match { background-color: #854d0e; color: inherit; }
+.dark .jr-search-match-active { background-color: #c2410c; color: #fff; outline-color: #fdba74; }

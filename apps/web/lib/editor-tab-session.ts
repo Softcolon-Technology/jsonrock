@@ -33,19 +33,21 @@ export interface EditorTabSnapshot {
   encryptedPayload: { ciphertext: string; iv: string } | null
 }
 
-const sessions: Partial<Record<ShareType, EditorTabSnapshot>> = {}
+const sessions: Record<string, EditorTabSnapshot | undefined> = {}
 
 export function getEditorTabSession(
-  type: ShareType
+  type: ShareType,
+  draftId?: string | null
 ): EditorTabSnapshot | undefined {
-  return sessions[type]
+  return sessions[draftId || type]
 }
 
 export function setEditorTabSession(
   type: ShareType,
-  snapshot: EditorTabSnapshot
+  snapshot: EditorTabSnapshot,
+  draftId?: string | null
 ): void {
-  sessions[type] = snapshot
+  sessions[draftId || type] = snapshot
 }
 
 export function patchEditorTabSession(

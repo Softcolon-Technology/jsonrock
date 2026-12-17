@@ -2,8 +2,9 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { Copy, Check } from 'lucide-react'
+import { Braces, Copy, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { serializeTreeProperty, serializeTreeValue } from '@/lib/tree-copy'
 
 export type TreeActionType = 'EXPAND_ALL' | 'COLLAPSE_ALL'
 
@@ -40,7 +41,7 @@ const JsonTreeNode: React.FC<JsonTreeViewProps> = ({
   treeAction,
 }) => {
   const [expanded, setExpanded] = useState(initiallyExpanded)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'value' | 'property' | null>(null)
   const [visibleLimit, setVisibleLimit] = useState(100)
 
   // Effect to handle Expand All / Collapse All triggers
@@ -62,15 +63,19 @@ const JsonTreeNode: React.FC<JsonTreeViewProps> = ({
 
   const isSelected = selectedPath === path
 
-  const handleCopy = (e: React.MouseEvent) => {
+  const handleCopyValue = (e: React.MouseEvent) => {
     e.stopPropagation()
-    const textToCopy =
-      name !== undefined
-        ? `"${name}": ${JSON.stringify(data)}`
-        : JSON.stringify(data)
-    navigator.clipboard.writeText(textToCopy)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    navigator.clipboard.writeText(serializeTreeValue(data))
+    setCopied('value')
+    setTimeout(() => setCopied(null), 2000)
+  }
+
+  const handleCopyProperty = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (name === undefined) return
+    navigator.clipboard.writeText(serializeTreeProperty(name, data))
+    setCopied('property')
+    setTimeout(() => setCopied(null), 2000)
   }
 
   const toggleExpand = (e: React.MouseEvent) => {
@@ -169,17 +174,36 @@ const JsonTreeNode: React.FC<JsonTreeViewProps> = ({
         )}
 
         {/* Inline Actions */}
-        <button
-          onClick={handleCopy}
-          className='ml-auto sticky right-2 opacity-0 group-hover:opacity-100 p-0.5 hover:bg-zinc-200 dark:hover:bg-zinc-700 rounded transition-all shrink-0 backdrop-blur-sm'
-          title='Copy JSON'
-        >
-          {copied ? (
-            <Check size={10} className='text-emerald-500' />
-          ) : (
-            <Copy size={10} className='text-zinc-400' />
+        <div className='ml-auto sticky right-2 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100'>
+          <button
+            type='button'
+            onClick={handleCopyValue}
+            className='rounded p-0.5 backdrop-blur-sm hover:bg-zinc-200 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 dark:hover:bg-zinc-700'
+            title='Copy JSON value'
+            aria-label='Copy JSON value'
+          >
+            {copied === 'value' ? (
+              <Check size={10} className='text-emerald-500' />
+            ) : (
+              <Copy size={10} className='text-zinc-400' />
+            )}
+          </button>
+          {name !== undefined && (
+            <button
+              type='button'
+              onClick={handleCopyProperty}
+              className='rounded p-0.5 backdrop-blur-sm hover:bg-zinc-200 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 dark:hover:bg-zinc-700'
+              title='Copy property as JSON object'
+              aria-label='Copy property as JSON object'
+            >
+              {copied === 'property' ? (
+                <Check size={10} className='text-emerald-500' />
+              ) : (
+                <Braces size={10} className='text-zinc-400' />
+              )}
+            </button>
           )}
-        </button>
+        </div>
       </div>
 
       {/* Children */}
@@ -207,7 +231,7 @@ const JsonTreeNode: React.FC<JsonTreeViewProps> = ({
                 .map(([key, value]) => {
                   const nextPath = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key)
                     ? `${path}.${key}`
-                    : `${path}["${key}"]`
+                    : `${path}[${JSON.stringify(key)}]`
                   return (
                     <JsonTreeNode
                       key={key}
@@ -252,14 +276,13 @@ export default function JsonTreeView({
   selectedPath?: string | null
   treeAction?: TreeAction | null
 }) {
-  if (!data) {
+  if (data === undefined) {
     return <div className='text-zinc-500 p-4 text-sm'>No data to display</div>
   }
   return (
     <div className='w-full h-full p-2'>
       <JsonTreeNode
         data={data}
-        name='JSON'
         initiallyExpanded={true}
         path='$'
         selectedPath={selectedPath}

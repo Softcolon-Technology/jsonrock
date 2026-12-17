@@ -93,6 +93,19 @@ interface FileRow {
   sizeBytes?: number
 }
 
+export interface FilePageQuery {
+  projectId?: string
+  scope: 'standalone' | 'all'
+  page: number
+  limit: number
+  query: string
+  type: 'all' | RemoteFileDTO['type']
+  sort: 'recent' | 'oldest' | 'name'
+  from?: Date
+  to?: Date
+  labels?: string
+}
+
 interface Profile {
   name: string
   email: string
@@ -393,6 +406,115 @@ async function loadFileRows(
 /* -------------------------------------------------------------------------- */
 
 export class ProjectService {
+  async listFilePage(userId: string, options: FilePageQuery) {
+    let role: Role = 'owner'
+    let roles = new Map<string, Role>()
+    let scope: Record<string, unknown> = { ownerId: userId, projectId: null }
+    if (options.projectId) {
+      const { project, projectId } = await this.requireProject(
+        options.projectId
+      )
+      role = await this.requireRole(project, userId, 'any')
+      scope = { projectId }
+    } else if (options.scope === 'all') {
+      const access = await this.rolesFor(userId)
+      roles = access.roles
+      scope = {
+        $or: [
+          { ownerId: userId, projectId: null },
+          { projectId: { $in: access.projects.map((p) => p._id) } },
+        ],
+      }
+    }
+    const match: Record<string, unknown> = { ...scope }
+    if (options.query) {
+      const pattern = new RegExp(escapeRegex(options.query), 'i')
+      const conditions: Record<string, unknown>[] = [
+        { title: pattern },
+        { slug: pattern },
+      ]
+      if ('untitled'.includes(options.query.toLowerCase()))
+        conditions.push({ title: { $in: [null, ''] } })
+      match.$and = [{ $or: conditions }]
+    }
+    if (options.type !== 'all')
+      match.type =
+        options.type === 'json' ? { $in: ['json', null] } : options.type
+    if (options.labels)
+      match.labelIds = {
+        $in: options.labels.split(',').map((id) => new Types.ObjectId(id)),
+      }
+    if (options.from || options.to)
+      match.updatedAt = {
+        ...(options.from ? { $gte: options.from } : {}),
+        ...(options.to ? { $lt: options.to } : {}),
+      }
+    const [total, totalFiles] = await Promise.all([
+      ShareLink.countDocuments(match),
+      ShareLink.countDocuments(scope),
+    ])
+    const page = Math.min(
+      options.page,
+      Math.max(1, Math.ceil(total / options.limit))
+    )
+    const sort: Record<string, 1 | -1> =
+      options.sort === 'name'
+        ? { sortTitle: 1, _id: 1 }
+        : {
+            updatedAt: options.sort === 'oldest' ? 1 : -1,
+            _id: options.sort === 'oldest' ? 1 : -1,
+          }
+    const rows = await ShareLink.aggregate<FileRow>([
+      { $match: match },
+      ...(options.sort === 'name'
+        ? [
+            {
+              $addFields: {
+                sortTitle: { $toLower: { $ifNull: ['$title', 'Untitled'] } },
+              },
+            },
+          ]
+        : []),
+      { $sort: sort },
+      { $skip: (page - 1) * options.limit },
+      { $limit: options.limit },
+      {
+        $project: {
+          slug: 1,
+          title: 1,
+          type: 1,
+          ownerId: 1,
+          projectId: 1,
+          labelIds: 1,
+          isPrivate: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          sizeBytes: {
+            $add: [
+              { $strLenBytes: { $ifNull: ['$ciphertext', ''] } },
+              { $strLenBytes: { $ifNull: ['$json', ''] } },
+            ],
+          },
+        },
+      },
+    ])
+    const labelMap = await labelsForRows(rows)
+    return {
+      files: rows.map((row) =>
+        toRemoteFile(
+          row,
+          options.scope === 'all' && !options.projectId && row.projectId
+            ? (roles.get(String(row.projectId)) ?? 'viewer')
+            : role,
+          labelMap.get(row.slug) ?? []
+        )
+      ),
+      page,
+      limit: options.limit,
+      total,
+      totalFiles,
+    }
+  }
   /* ----------------------------- role helpers ----------------------------- */
 
   async getRole(
@@ -650,6 +772,17 @@ export class ProjectService {
     return project
   }
 
+  async requireProjectWrite(projectId: string, userId: string) {
+    const target = await this.requireProject(projectId)
+    const role = await this.requireRole(target.project, userId, 'any')
+    if (!canWrite(role))
+      throw new HttpError(
+        403,
+        'You need editor access to add files to this project'
+      )
+    return target.projectId
+  }
+
   /** Project owner only (create/delete custom labels). */
   async requireProjectOwner(projectId: string, userId: string) {
     const { project } = await this.requireProject(projectId)
@@ -765,7 +898,13 @@ export class ProjectService {
   }
 
   async createProject(userId: string, name: string): Promise<ProjectDTO> {
-    const project = await Project.create({ name: name.trim(), ownerId: userId })
+    const trimmed = name.trim()
+    if (trimmed.length < 3 || trimmed.length > 100)
+      throw new HttpError(
+        400,
+        'Project name must be between 3 and 100 characters'
+      )
+    const project = await Project.create({ name: trimmed, ownerId: userId })
     await ProjectMember.create({
       projectId: project._id,
       userId,
@@ -787,7 +926,13 @@ export class ProjectService {
   ): Promise<ProjectDTO> {
     const { project } = await this.requireProject(id)
     await this.requireRole(project, userId, ['owner'])
-    project.name = name.trim()
+    const trimmed = name.trim()
+    if (trimmed.length < 3 || trimmed.length > 100)
+      throw new HttpError(
+        400,
+        'Project name must be between 3 and 100 characters'
+      )
+    project.name = trimmed
     await project.save()
     const [dto] = await this.buildProjectDTOs(
       [project],
@@ -797,9 +942,18 @@ export class ProjectService {
     return dto as ProjectDTO
   }
 
-  async deleteProject(id: string, userId: string): Promise<void> {
+  async deleteProject(
+    id: string,
+    userId: string,
+    confirmationName: string
+  ): Promise<void> {
     const { project, projectId } = await this.requireProject(id)
     await this.requireRole(project, userId, ['owner'])
+    if (confirmationName !== project.name)
+      throw new HttpError(
+        400,
+        'Project name does not match. Check the name and try again.'
+      )
 
     const pending = await ProjectInvite.find({ projectId, status: 'pending' })
     await Promise.all([
@@ -814,13 +968,15 @@ export class ProjectService {
     await this.emitResolved(pending, 'revoked')
   }
 
-  async getProjectDetail(id: string, userId: string) {
+  async getProjectDetail(id: string, userId: string, includeFiles = true) {
     const { project, projectId } = await this.requireProject(id)
     const myRole = await this.requireRole(project, userId, 'any')
 
     const [members, rows, inviteDocs] = await Promise.all([
       ProjectMember.find({ projectId }).sort({ createdAt: 1 }),
-      loadFileRows({ projectId }),
+      includeFiles
+        ? loadFileRows({ projectId })
+        : Promise.resolve([] as FileRow[]),
       myRole === 'owner'
         ? ProjectInvite.find({
             projectId,

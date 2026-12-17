@@ -5,6 +5,7 @@ import {
   type RemoteFile,
 } from '@/types/library'
 import { apiFetch, type TokenGetter } from './client'
+import { syncTitle } from '@/lib/local-docs'
 
 function normalizeFilesResponse(
   raw: FilesLibraryResponse
@@ -56,8 +57,19 @@ export function updateFile(
   })
 }
 
-export function renameFile(getToken: TokenGetter, slug: string, title: string) {
-  return updateFile(getToken, slug, { title })
+export async function renameFile(
+  getToken: TokenGetter,
+  slug: string,
+  title: string
+) {
+  const result = await updateFile(getToken, slug, { title })
+  // The remote rename succeeded even if this browser has no writable cache.
+  try {
+    await syncTitle(slug, title)
+  } catch {
+    /* Keep the server result authoritative. */
+  }
+  return result
 }
 
 export function moveFile(

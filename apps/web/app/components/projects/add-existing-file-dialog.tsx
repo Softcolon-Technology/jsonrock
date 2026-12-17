@@ -1,19 +1,21 @@
 'use client'
 
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from '../ui/button'
+import { Checkbox } from '../ui/checkbox'
 import { Dialog, DialogFooter, DialogHeader } from '../ui/dialog'
 import { SearchInput } from '../ui/search-input'
 import { TypePill } from '../ui/type-pill'
 import { formatRelative } from '@/lib/library-format'
+import { useFileListFilters } from '@/hooks/use-file-list-filters'
+import { FileListPagination } from '../library/file-list-toolbar'
 import type { RemoteFile } from '@/types/library'
 
 export interface AddExistingFileDialogProps {
   open: boolean
   projectName: string
   /** Standalone files that can be added. */
-  files: RemoteFile[]
-  loading?: boolean
+  revision: RemoteFile[]
   onClose: () => void
   onAdd: (slugs: string[]) => Promise<void>
 }
@@ -21,29 +23,25 @@ export interface AddExistingFileDialogProps {
 export function AddExistingFileDialog({
   open,
   projectName,
-  files,
-  loading,
+  revision,
   onClose,
   onAdd,
 }: AddExistingFileDialogProps) {
   const titleId = useId()
-  const [query, setQuery] = useState('')
+  const f = useFileListFilters(revision, undefined, open)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) {
-      setQuery('')
+      f.resetFilters()
       setSelected(new Set())
       setError(null)
     }
+    // Reset only on opening, not when the hook's callbacks are recreated.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
-
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return q ? files.filter((f) => f.title.toLowerCase().includes(q)) : files
-  }, [files, query])
 
   const toggle = (slug: string) =>
     setSelected((s) => {
@@ -83,35 +81,40 @@ export function AddExistingFileDialog({
         <SearchInput
           label='Search files'
           placeholder='Search standalone files'
-          value={query}
-          onChange={setQuery}
+          value={f.query}
+          onChange={f.setQuery}
           className='w-full'
           testId='add-existing-search'
         />
       </div>
       <div className='flex max-h-72 flex-col overflow-y-auto px-3 pb-2 pt-1'>
-        {loading ? (
+        {f.loading ? (
           <p className='m-0 px-2 py-6 text-center text-[13px] text-[var(--jr-muted)]'>
             Loading files…
           </p>
-        ) : visible.length === 0 ? (
+        ) : f.error ? (
+          <p role='alert' className='px-2 py-4 text-sm text-[var(--jr-danger)]'>
+            {f.error}{' '}
+            <button type='button' onClick={f.retry} className='underline'>
+              Retry
+            </button>
+          </p>
+        ) : f.visible.length === 0 ? (
           <p className='m-0 px-2 py-6 text-center text-[13px] text-[var(--jr-muted)]'>
-            {files.length === 0
+            {f.totalFiles === 0
               ? 'No standalone files to add.'
-              : `No files match “${query.trim()}”.`}
+              : `No files match “${f.query.trim()}”.`}
           </p>
         ) : (
-          visible.map((f) => (
+          f.visible.map((f) => (
             <label
               key={f.slug}
               className='flex cursor-pointer items-center gap-3 rounded-[10px] px-2 py-2.5 hover:bg-[var(--jr-bg)]'
             >
-              <input
-                type='checkbox'
+              <Checkbox
                 checked={selected.has(f.slug)}
                 onChange={() => toggle(f.slug)}
                 data-testid='add-existing-option'
-                className='h-4 w-4 accent-[var(--jr-accent)]'
               />
               <TypePill type={f.type} />
               <span className='flex min-w-0 flex-1 flex-col gap-px'>
@@ -124,6 +127,17 @@ export function AddExistingFileDialog({
           ))
         )}
       </div>
+      <div className='px-5 pt-2'>
+        <FileListPagination
+          page={f.page}
+          pageSize={f.pageSize}
+          total={f.total}
+          loading={f.loading}
+          testIdPrefix='add-existing'
+          onPageChange={f.setPage}
+          onPageSizeChange={f.setPageSize}
+        />
+      </div>
       {error && (
         <p
           role='alert'
@@ -135,7 +149,7 @@ export function AddExistingFileDialog({
       <DialogFooter>
         <Button
           variant='secondary'
-          className='h-9 text-[#334155]'
+          className='h-9 text-[var(--jr-text-2)]'
           onClick={onClose}
           disabled={busy}
         >

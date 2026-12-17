@@ -94,7 +94,7 @@ export function PendingInvitesBanner({
       <div className='flex items-center gap-2 max-sm:[&>button]:flex-1'>
         <Button
           variant='secondary'
-          className='h-[38px] text-[#334155]'
+          className='h-[38px] text-[var(--jr-text-2)]'
           disabled={busy}
           onClick={() => run('decline')}
           data-testid='jr-invite-decline'

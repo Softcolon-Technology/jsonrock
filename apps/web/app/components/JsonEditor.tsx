@@ -25,6 +25,8 @@ interface JsonEditorProps {
 import { useTheme } from 'next-themes'
 import { cn } from '@/lib/utils'
 import { UploadCloud, Download, WrapText, PanelLeft } from 'lucide-react'
+import { FileSearch } from './editor/file-search'
+import { useMonacoFileSearch } from './editor/use-monaco-file-search'
 import {
   readWordWrapPreference,
   writeWordWrapPreference,
@@ -103,6 +105,8 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
   // Default off to match current horizontal-scroll behavior; hydrate from localStorage after mount.
   const [wordWrapEnabled, setWordWrapEnabled] = React.useState(false)
   const editorRef = React.useRef<editor.IStandaloneCodeEditor | null>(null)
+  const containerRef = React.useRef<HTMLDivElement>(null)
+  const search = useMonacoFileSearch()
   const monacoRef = React.useRef<typeof import('monaco-editor') | null>(null)
   const isRemoteUpdate = React.useRef(false) // Flag to prevent loop
   const mountedRef = React.useRef(true)
@@ -158,6 +162,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
   const handleEditorDidMount: OnMount = (ed, monaco) => {
     if (!mountedRef.current) return
     editorRef.current = ed
+    search.attach(ed)
     monacoRef.current = monaco
 
     // Define Dark Theme
@@ -297,8 +302,21 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
       [readOnly, customOptions, wordWrapEnabled]
     )
 
+  const searchControl = (
+    <FileSearch
+      text={search.text}
+      onHighlights={search.onHighlights}
+      isShortcutTarget={(target) =>
+        target instanceof Node &&
+        (Boolean(containerRef.current?.contains(target)) ||
+          (target === document.body && showSidebarToggle))
+      }
+    />
+  )
+
   return (
     <div
+      ref={containerRef}
       className={cn(
         'h-full w-full overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-inner relative transition-colors duration-200 flex flex-col',
         isDragOver ? 'bg-emerald-500/5 dark:bg-emerald-500/10' : '',
@@ -348,6 +366,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
           </div>
 
           <div className='flex items-center gap-0.5'>
+            {searchControl}
             {canShowWrapToggle && (
               <button
                 type='button'
@@ -370,27 +389,26 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
                 type='button'
                 onClick={() => {
                   withLiveEditor(editorRef, (ed) => {
-                    if (!slug) return
-                    void handleJsonDownload(ed.getValue(), 'document.json')
+                    void handleJsonDownload(
+                      ed.getValue(),
+                      slug ? 'document.json' : 'local-draft.json'
+                    )
                   })
                 }}
-                disabled={!slug}
-                title={
-                  !slug
-                    ? 'Save or create document first to download'
-                    : 'Download JSON'
-                }
-                aria-label={
-                  !slug
-                    ? 'Download JSON (disabled — save document first)'
-                    : 'Download JSON'
-                }
-                className={toolbarBtnClass({ disabled: !slug })}
+                title='Download source JSON'
+                aria-label='Download source JSON'
+                className={toolbarBtnClass()}
               >
                 <Download size={14} />
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {!showToolbar && (
+        <div className='absolute right-3 top-2 z-20 rounded-md bg-[var(--jr-surface)] shadow-sm'>
+          {searchControl}
         </div>
       )}
 

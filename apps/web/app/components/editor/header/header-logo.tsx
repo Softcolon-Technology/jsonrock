@@ -26,16 +26,23 @@ const HeaderLogo = ({ type, isValid }: Props) => {
         <Image
           width={24}
           height={24}
+          src='/jsonrock-loader.svg'
+          alt=''
+          className='h-6 w-6 sm:hidden'
+        />
+        <Image
+          width={24}
+          height={24}
           src='/jsonrock-dark.svg'
           alt='JSONROCK'
-          className='h-5 sm:h-6 w-auto block dark:hidden'
+          className='hidden h-6 w-auto sm:block dark:sm:hidden'
         />
         <Image
           width={24}
           height={24}
           src='/jsonrock-light.svg'
           alt='JSONROCK'
-          className='h-5 sm:h-6 w-auto hidden dark:block'
+          className='hidden h-6 w-auto dark:sm:block'
         />
       </Link>
       {!isValid && type === 'json' && (

@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 export interface DocumentBreadcrumbProps {
   documentType: ShareType
   title: string
+  isTitleLoading?: boolean
   /** Persist a new title. Reject to show an error and revert the draft. */
   onRename?: (title: string) => Promise<void>
   /** Title is editable. */
@@ -42,6 +43,7 @@ const TYPE_STYLE: Record<ShareType, string> = {
 export function DocumentBreadcrumb({
   documentType,
   title,
+  isTitleLoading = false,
   onRename,
   canRename,
   isAutoSaving,
@@ -104,13 +106,13 @@ export function DocumentBreadcrumb({
   const statusLabel = isAutoSaving
     ? 'Saving…'
     : isPersisted
-      ? 'Saved'
-      : 'Unsaved'
+      ? 'Saved online'
+      : 'Local draft'
 
   return (
     <div
       data-testid='jr-breadcrumb'
-      className='flex h-7 min-w-0 items-center gap-2 border-l border-[var(--jr-border)] pl-3 sm:pl-5 dark:border-zinc-800'
+      className='flex h-7 min-w-0 flex-1 items-center gap-2 border-l border-[var(--jr-border)] pl-3 lg:flex-initial lg:pl-5 dark:border-zinc-800'
     >
       {projectId && projectName ? (
         <>
@@ -134,39 +136,47 @@ export function DocumentBreadcrumb({
       <label htmlFor='jr-title-input' className='sr-only'>
         Document title
       </label>
-      <input
-        ref={inputRef}
-        id='jr-title-input'
-        data-testid='jr-title-input'
-        type='text'
-        value={draft}
-        maxLength={DOCUMENT_TITLE_MAX_LENGTH}
-        readOnly={readOnly}
-        placeholder={readOnly ? undefined : 'Name this file'}
-        aria-invalid={error ? true : undefined}
-        title={
-          error ??
-          (readOnly
-            ? 'Save the document before renaming'
-            : 'Click to rename — press Enter or click away to save')
-        }
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => void commit()}
-        onKeyDown={onKeyDown}
-        onFocus={(e) => {
-          if (!readOnly) e.currentTarget.select()
-        }}
-        className={cn(
-          '-ml-1.5 w-[min(240px,28vw)] min-w-[7rem] max-w-[280px] flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm font-semibold text-[var(--jr-text)] outline-none dark:text-zinc-100',
-          !readOnly &&
-            'cursor-text hover:border-[var(--jr-border)] focus:border-[var(--jr-accent)] focus:bg-[var(--jr-bg)] dark:hover:border-zinc-700 dark:focus:bg-zinc-900',
-          readOnly && 'cursor-default text-[var(--jr-muted)]',
-          error && 'border-[var(--jr-danger)]'
-        )}
-      />
+      {isTitleLoading ? (
+        <span
+          role='status'
+          aria-label='Loading document title'
+          className='h-5 w-36 max-w-full animate-pulse rounded bg-zinc-200 dark:bg-zinc-800'
+        />
+      ) : (
+        <input
+          ref={inputRef}
+          id='jr-title-input'
+          data-testid='jr-title-input'
+          type='text'
+          value={draft}
+          maxLength={DOCUMENT_TITLE_MAX_LENGTH}
+          readOnly={readOnly}
+          placeholder={readOnly ? undefined : 'Name this file'}
+          aria-invalid={error ? true : undefined}
+          title={
+            error ??
+            (readOnly
+              ? 'Save the document before renaming'
+              : 'Click to rename — press Enter or click away to save')
+          }
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => void commit()}
+          onKeyDown={onKeyDown}
+          onFocus={(e) => {
+            if (!readOnly) e.currentTarget.select()
+          }}
+          className={cn(
+            '-ml-1.5 w-full min-w-0 max-w-[280px] flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm font-semibold text-[var(--jr-text)] outline-none lg:w-[min(240px,28vw)] lg:min-w-[7rem] dark:text-zinc-100',
+            !readOnly &&
+              'cursor-text hover:border-[var(--jr-border)] focus:border-[var(--jr-accent)] focus:bg-[var(--jr-bg)] dark:hover:border-zinc-700 dark:focus:bg-zinc-900',
+            readOnly && 'cursor-default text-[var(--jr-muted)]',
+            error && 'border-[var(--jr-danger)]'
+          )}
+        />
+      )}
       <span
         className={cn(
-          'shrink-0 rounded-[5px] px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.04em]',
+          'ml-auto shrink-0 rounded-[5px] px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.04em] lg:ml-0',
           TYPE_STYLE[documentType]
         )}
       >

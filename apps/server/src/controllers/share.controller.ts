@@ -1,7 +1,7 @@
 import { Request, Response } from 'express'
 import { ShareService } from '../services/share.service'
 import { UserService } from '../services/user.service'
-import { ProjectService } from '../services/project.service'
+import { HttpError, ProjectService } from '../services/project.service'
 import { sendShareLinkEmail } from '../services/email.service'
 import { unwrapContentKey } from '../mcp/crypto'
 import logger from '../config/logger'
@@ -59,7 +59,18 @@ export class ShareController {
 
       const ownerId = req.auth?.userId
 
+      const { title, projectId, createRequestId } = req.body
+      if ((projectId || createRequestId) && !ownerId) {
+        res.status(401).json({ error: 'Sign in before saving this draft.' })
+        return
+      }
+      if (projectId)
+        await projectService.requireProjectWrite(projectId, ownerId!)
+
       const record = await shareService.createShareLink({
+        title,
+        projectId,
+        createRequestId,
         ownerId,
         schemaVersion: schemaVersion ?? 2,
         ciphertext: ciphertext || '',
@@ -98,6 +109,10 @@ export class ShareController {
         )
       )
     } catch (error) {
+      if (error instanceof HttpError) {
+        res.status(error.status).json({ error: error.message })
+        return
+      }
       logger.error('Error creating share link', error)
       res.status(500).json({ error: 'Internal server error' })
     }

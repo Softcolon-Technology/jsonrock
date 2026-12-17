@@ -1,6 +1,7 @@
 'use client'
 
-import { ChevronDown, FilePlus, Plus } from 'lucide-react'
+import { ChevronDown, FilePlus, Plus, GitCompareArrows } from 'lucide-react'
+import Link from 'next/link'
 import { Button } from '../ui/button'
 import { DropdownMenu } from '../ui/dropdown-menu'
 import type { DocType } from '@/types/library'
@@ -38,6 +39,12 @@ export function LibraryHeader({
         </p>
       </div>
       <div className='flex flex-wrap items-center gap-2.5'>
+        <Link
+          href='/diff'
+          className='inline-flex h-10 items-center gap-2 rounded-[10px] border border-[var(--jr-border)] bg-[var(--jr-surface)] px-4 text-sm font-semibold text-[var(--jr-text)] no-underline hover:bg-[var(--jr-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jr-accent)]'
+        >
+          <GitCompareArrows size={16} /> Diff Checker
+        </Link>
         <DropdownMenu
           align='end'
           menuTestId='jr-new-file-menu'
