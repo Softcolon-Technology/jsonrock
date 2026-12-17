@@ -212,7 +212,7 @@ export function InvitesBellMenu() {
                         <Button
                           size='sm'
                           variant='secondary'
-                          className='text-[#334155]'
+                          className='text-[var(--jr-text-2)]'
                           disabled={busy}
                           onClick={() => void run(token, 'decline')}
                           data-testid={`jr-bell-decline-${token}`}

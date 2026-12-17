@@ -23,7 +23,6 @@ import type {
   FileLabel,
   InviteRole,
   ProjectDetail,
-  ProjectInvite,
   RemoteFile,
 } from '@/types/library'
 
@@ -48,6 +47,7 @@ export function useProject(id: string) {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errorKind, setErrorKind] = useState<ProjectLoadError | null>(null)
+  const renamingSlugs = useRef(new Set<string>())
 
   const applyDetail = useCallback((next: ProjectDetail) => {
     const normalized: ProjectDetail = {
@@ -105,56 +105,10 @@ export function useProject(id: string) {
       if (!payload || typeof payload !== 'object') return
       const p = payload as FilesChangedPayload
       if (p.projectId !== id) return
-
-      if (p.reason === 'added' && p.file) {
-        const file = p.file
-        setDetail((d) => {
-          if (!d) return d
-          const files = [file, ...d.files.filter((f) => f.slug !== file.slug)]
-          return {
-            ...d,
-            files,
-            project: { ...d.project, fileCount: files.length },
-          }
-        })
-        invalidateRemoteLibrary()
+      if (p.reason === 'updated' && p.slug && renamingSlugs.current.has(p.slug))
         return
-      }
 
-      if (p.reason === 'updated' && p.file) {
-        const file = p.file
-        setDetail((d) =>
-          d
-            ? {
-                ...d,
-                files: d.files.map((f) =>
-                  f.slug === file.slug ? { ...f, ...file } : f
-                ),
-              }
-            : d
-        )
-        invalidateRemoteLibrary()
-        return
-      }
-
-      if (
-        (p.reason === 'removed' || p.reason === 'moved') &&
-        typeof p.slug === 'string'
-      ) {
-        const slug = p.slug
-        setDetail((d) => {
-          if (!d) return d
-          const files = d.files.filter((f) => f.slug !== slug)
-          return {
-            ...d,
-            files,
-            project: { ...d.project, fileCount: files.length },
-          }
-        })
-        invalidateRemoteLibrary()
-        return
-      }
-
+      invalidateRemoteLibrary()
       void refresh({ soft: true })
     }
 
@@ -304,29 +258,30 @@ export function useProject(id: string) {
     [getToken, id]
   )
 
-  const destroy = useCallback(async () => {
-    const slugs = detail?.files.map((f) => f.slug) ?? []
-    await deleteProject(getToken, id)
-    invalidateRemoteLibrary()
-    await Promise.all(
-      slugs.map((s) => deleteLocalDocumentBySlug(s).catch(() => undefined))
-    )
-  }, [getToken, id, detail])
+  const destroy = useCallback(
+    async (confirmationName: string) => {
+      const slugs = (await getProject(getToken, id, true)).files.map(
+        (f) => f.slug
+      )
+      await deleteProject(getToken, id, confirmationName)
+      invalidateRemoteLibrary()
+      await Promise.all(
+        slugs.map((s) => deleteLocalDocumentBySlug(s).catch(() => undefined))
+      )
+    },
+    [getToken, id]
+  )
 
   const renameFileTitle = useCallback(
     async (slug: string, title: string) => {
-      await renameFile(getToken, slug, title)
-      invalidateRemoteLibrary()
-      setDetail((d) =>
-        d
-          ? {
-              ...d,
-              files: d.files.map((f) =>
-                f.slug === slug ? { ...f, title } : f
-              ),
-            }
-          : d
-      )
+      renamingSlugs.current.add(slug)
+      try {
+        const result = await renameFile(getToken, slug, title)
+        invalidateRemoteLibrary()
+        return result.file
+      } finally {
+        renamingSlugs.current.delete(slug)
+      }
     },
     [getToken]
   )
@@ -336,21 +291,9 @@ export function useProject(id: string) {
     async (slug: string, projectId: string | null) => {
       await moveFile(getToken, slug, projectId)
       invalidateRemoteLibrary()
-      if (projectId === null || projectId !== id) {
-        setDetail((d) => {
-          if (!d) return d
-          const files = d.files.filter((f) => f.slug !== slug)
-          return {
-            ...d,
-            files,
-            project: { ...d.project, fileCount: files.length },
-          }
-        })
-        return
-      }
       await refresh({ soft: true })
     },
-    [getToken, id, refresh]
+    [getToken, refresh]
   )
 
   const removeFile = useCallback(
@@ -358,17 +301,9 @@ export function useProject(id: string) {
       await deleteFile(getToken, slug)
       await deleteLocalDocumentBySlug(slug).catch(() => undefined)
       invalidateRemoteLibrary()
-      setDetail((d) => {
-        if (!d) return d
-        const files = d.files.filter((f) => f.slug !== slug)
-        return {
-          ...d,
-          files,
-          project: { ...d.project, fileCount: files.length },
-        }
-      })
+      await refresh({ soft: true })
     },
-    [getToken]
+    [getToken, refresh]
   )
 
   const patchFileLabels = useCallback((slug: string, labels: FileLabel[]) => {

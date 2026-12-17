@@ -31,7 +31,8 @@ export async function createProject(getToken: TokenGetter, name: string) {
 
 export async function getProject(
   getToken: TokenGetter,
-  id: string
+  id: string,
+  includeFiles = false
 ): Promise<ProjectDetail> {
   const raw = await apiFetch<{
     project: Project
@@ -40,7 +41,7 @@ export async function getProject(
     pendingInvites?: ProjectInvite[]
     invites?: ProjectInvite[]
     myRole?: Role
-  }>(`/projects/${enc(id)}`, { getToken })
+  }>(`/projects/${enc(id)}?includeFiles=${includeFiles}`, { getToken })
 
   const project = normalizeProject(raw.project)
   const pending = (raw.pendingInvites ?? raw.invites ?? [])
@@ -65,9 +66,14 @@ export function renameProject(getToken: TokenGetter, id: string, name: string) {
   })
 }
 
-export function deleteProject(getToken: TokenGetter, id: string) {
+export function deleteProject(
+  getToken: TokenGetter,
+  id: string,
+  confirmationName: string
+) {
   return apiFetch<{ ok?: boolean }>(`/projects/${enc(id)}`, {
     method: 'DELETE',
+    body: { confirmationName },
     getToken,
   })
 }

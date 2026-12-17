@@ -20,6 +20,8 @@ export interface DropdownMenuItem {
   onSelect: () => void
   danger?: boolean
   disabled?: boolean
+  /** Set for mutually exclusive options in a selection menu. */
+  checked?: boolean
   testId?: string
 }
 
@@ -27,7 +29,7 @@ export interface TriggerProps {
   onClick: () => void
   'aria-haspopup': 'menu'
   'aria-expanded': boolean
-  'aria-controls': string
+  'aria-controls'?: string
 }
 
 export interface DropdownMenuProps {
@@ -131,7 +133,7 @@ export function DropdownMenu({
         onClick: () => setOpen((o) => !o),
         'aria-haspopup': 'menu',
         'aria-expanded': open,
-        'aria-controls': menuId,
+        'aria-controls': open && mounted ? menuId : undefined,
       })}
       {mounted &&
         open &&
@@ -155,7 +157,8 @@ export function DropdownMenu({
               <button
                 key={item.key}
                 type='button'
-                role='menuitem'
+                role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                aria-checked={item.checked}
                 disabled={item.disabled}
                 data-testid={item.testId}
                 onClick={() => {
@@ -170,7 +173,14 @@ export function DropdownMenu({
                 )}
               >
                 {item.icon && (
-                  <span className='flex shrink-0 text-[var(--jr-muted)]'>
+                  <span
+                    className={cn(
+                      'flex shrink-0',
+                      item.danger
+                        ? 'text-[var(--jr-danger)]'
+                        : 'text-[var(--jr-muted)]'
+                    )}
+                  >
                     {item.icon}
                   </span>
                 )}

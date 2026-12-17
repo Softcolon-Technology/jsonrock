@@ -55,7 +55,10 @@ export function InviteForm({ onInvite }: InviteFormProps) {
       }}
       className='flex flex-col gap-2.5 border-b border-[var(--jr-border)] bg-[var(--jr-bg)] p-4'
     >
-      <label htmlFor={emailId} className='text-xs font-semibold text-[#334155]'>
+      <label
+        htmlFor={emailId}
+        className='text-xs font-semibold text-[var(--jr-text-2)]'
+      >
         Invite by email
       </label>
       <div className='flex gap-2'>

@@ -1,14 +1,13 @@
 // ─── Diff Stats Web Worker ───────────────────────────────────────────────────
-// Runs off the main thread so large diffs never freeze the UI.
-// Uses Myers' O(ND) algorithm (fast for similar files) with a hash-based
-// fallback for extremely different files.
+// Line counts run off the main thread. If the edit distance exceeds the
+// work limit, callers must show counts as unavailable, never as exact.
 
 export interface DiffStatsResult {
   id: number
   additions: number
   deletions: number
   unchanged: number
-  /** True when Myers bailed out and stats used a multiset approximation. */
+  /** True when the work limit was reached and counts must not be displayed. */
   approximate: boolean
 }
 
@@ -30,7 +29,7 @@ function myersLCSLength(
   if (n === 0 || m === 0) return { lcs: 0, approximate: false }
 
   const max = n + m
-  const MAX_D = Math.min(max, 8000)
+  const MAX_D = Math.min(max, 2000)
 
   const size = 2 * MAX_D + 3
   const offset = MAX_D + 1
@@ -60,28 +59,11 @@ function myersLCSLength(
     }
   }
 
-  return { lcs: hashApproxLCS(a, b), approximate: true }
+  // Never infer equal counts from unordered multiset matches.
+  return { lcs: 0, approximate: true }
 }
 
-function hashApproxLCS(a: string[], b: string[]): number {
-  const freq = new Map<string, number>()
-  for (const line of a) {
-    freq.set(line, (freq.get(line) ?? 0) + 1)
-  }
-
-  let matched = 0
-  for (const line of b) {
-    const remaining = freq.get(line)
-    if (remaining && remaining > 0) {
-      matched++
-      freq.set(line, remaining - 1)
-    }
-  }
-
-  return matched
-}
-
-function computeDiffStats(
+export function computeDiffStats(
   original: string,
   modified: string
 ): Omit<DiffStatsResult, 'id'> {
@@ -144,11 +126,12 @@ function computeDiffStats(
   }
 }
 
-self.onmessage = (
-  e: MessageEvent<{ id: number; original: string; modified: string }>
-) => {
-  const { id, original, modified } = e.data
-  const stats = computeDiffStats(original, modified)
-  const result: DiffStatsResult = { id, ...stats }
-  self.postMessage(result)
-}
+if (typeof self !== 'undefined')
+  self.onmessage = (
+    e: MessageEvent<{ id: number; original: string; modified: string }>
+  ) => {
+    const { id, original, modified } = e.data
+    const stats = computeDiffStats(original, modified)
+    const result: DiffStatsResult = { id, ...stats }
+    self.postMessage(result)
+  }

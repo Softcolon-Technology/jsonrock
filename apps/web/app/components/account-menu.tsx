@@ -83,35 +83,37 @@ export function AccountMenu({ className, onGoHome }: AccountMenuProps) {
 
   return (
     <div data-testid='jr-avatar' className={className}>
-      <UserButton appearance={appearance}>
-        <UserButton.MenuItems>
-          <UserButton.Link
-            label='Workspace'
-            labelIcon={<LayoutGrid size={16} />}
-            href='/workspace'
-          />
-          <UserButton.Link
-            label='MCP tokens'
-            labelIcon={<KeyRound size={16} />}
-            href='/mcp'
-          />
-          <UserButton.Action
-            label={darkMode ? 'Light theme' : 'Dark theme'}
-            labelIcon={darkMode ? <Sun size={16} /> : <Moon size={16} />}
-            onClick={toggleTheme}
-          />
-          <UserButton.Link
-            label='View source on GitHub'
-            labelIcon={<FaGithub size={16} />}
-            href={GITHUB_URL}
-          />
-          <UserButton.Action
-            label='Home'
-            labelIcon={<Home size={16} />}
-            onClick={goHome}
-          />
-        </UserButton.MenuItems>
-      </UserButton>
+      {mounted && (
+        <UserButton appearance={appearance}>
+          <UserButton.MenuItems>
+            <UserButton.Link
+              label='Workspace'
+              labelIcon={<LayoutGrid size={16} />}
+              href='/workspace'
+            />
+            <UserButton.Link
+              label='MCP tokens'
+              labelIcon={<KeyRound size={16} />}
+              href='/mcp'
+            />
+            <UserButton.Action
+              label={darkMode ? 'Light theme' : 'Dark theme'}
+              labelIcon={darkMode ? <Sun size={16} /> : <Moon size={16} />}
+              onClick={toggleTheme}
+            />
+            <UserButton.Link
+              label='View source on GitHub'
+              labelIcon={<FaGithub size={16} />}
+              href={GITHUB_URL}
+            />
+            <UserButton.Action
+              label='Home'
+              labelIcon={<Home size={16} />}
+              onClick={goHome}
+            />
+          </UserButton.MenuItems>
+        </UserButton>
+      )}
     </div>
   )
 }

@@ -116,7 +116,7 @@ export function RemoteFileRow({
               variant='secondary'
               onClick={cancel}
               disabled={saving}
-              className='text-[#334155]'
+              className='text-[var(--jr-text-2)]'
             >
               Cancel
             </Button>

@@ -33,6 +33,9 @@ const accessTypeSchema = Joi.string()
 // Validation schema for POST /api/share (create share)
 export const createShareSchema = {
   body: Joi.object({
+    title: Joi.string().trim().max(100).optional(),
+    projectId: Joi.string().hex().length(24).optional(),
+    createRequestId: Joi.string().guid().optional(),
     schemaVersion: Joi.number().optional(),
     json: Joi.string().allow('').optional(),
     ciphertext: Joi.string().allow('').optional(),
@@ -95,8 +98,8 @@ export const patchShareMetaSchema = {
     slug: slugSchema,
   }),
   body: Joi.object({
-    title: Joi.string().trim().max(60).allow('').optional().messages({
-      'string.max': 'Title must not exceed 60 characters',
+    title: Joi.string().trim().max(100).allow('').optional().messages({
+      'string.max': 'Title must not exceed 100 characters',
     }),
     projectId: Joi.string().hex().length(24).allow(null).optional(),
   })

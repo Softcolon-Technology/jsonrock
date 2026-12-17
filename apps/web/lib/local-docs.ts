@@ -34,7 +34,7 @@ interface SaveLocalDocumentInput {
 const DB_NAME = 'jsonrock-local-db'
 const DB_VERSION = 1
 const STORE_NAME = 'documents'
-const TITLE_MAX_LENGTH = 60
+const TITLE_MAX_LENGTH = 100
 
 export const DEFAULT_DOCUMENT_TITLE: Record<LocalDocumentType, string> = {
   json: 'Untitled JSON',
@@ -52,7 +52,9 @@ export function isPlaceholderDocumentTitle(
   if (!t) return true
   if (t === 'Untitled') return true
   if (type && t === DEFAULT_DOCUMENT_TITLE[type]) return true
-  return /^Untitled(\s+[A-Za-z]+)?$/i.test(t)
+  return Object.values(DEFAULT_DOCUMENT_TITLE).some(
+    (value) => value.toLowerCase() === t.toLowerCase()
+  )
 }
 
 function isIndexedDbAvailable(): boolean {
@@ -93,7 +95,7 @@ function normalizePreview(content: string): string {
   return content.replace(/\s+/g, ' ').trim().slice(0, 180)
 }
 
-/** Cap stored titles at 60 chars; append "..." when truncated. */
+/** Cap stored titles at 100 chars; append "..." when truncated. */
 export function truncateDocumentTitle(title: string): string {
   const trimmed = title.replace(/\s+/g, ' ').trim()
   if (!trimmed) return ''
@@ -224,13 +226,9 @@ function ensureRecordShape(
   const existingTitle = typeof raw.title === 'string' ? raw.title.trim() : ''
 
   let title: string
-  if (titleIsCustom && existingTitle) {
-    title = truncateDocumentTitle(existingTitle)
-  } else if (
-    existingTitle &&
-    !isPlaceholderDocumentTitle(existingTitle, raw.type)
-  ) {
-    title = truncateDocumentTitle(existingTitle)
+  if (existingTitle) {
+    // Existing names, including "Untitled", are data, not migration candidates.
+    title = existingTitle
   } else {
     // Legacy IndexedDB rows often had no `title` field — recover from content
     // once so Workspace doesn't show "Untitled" for named local files.
@@ -242,6 +240,7 @@ function ensureRecordShape(
   }
 
   return {
+    ...raw,
     slug: raw.slug,
     type: raw.type,
     mode: raw.mode || 'formatter',
@@ -258,42 +257,37 @@ function ensureRecordShape(
   }
 }
 
-function needsTitleBackfill(
-  raw: Partial<LocalDocumentRecord> | undefined
-): boolean {
-  if (!raw) return false
-  if (typeof raw.title !== 'string' || !raw.title.trim()) return true
-  if (raw.titleIsCustom === undefined) return true
-  // Re-derive once if we previously persisted a bare Untitled placeholder
-  // while content still has a usable name (Workspace launch regression).
-  if (
-    raw.type &&
-    isPlaceholderDocumentTitle(raw.title, raw.type) &&
-    raw.titleIsCustom !== true
-  ) {
-    const derived = deriveDocumentTitle(raw.content || '', raw.type)
-    if (!isPlaceholderDocumentTitle(derived, raw.type)) return true
-  }
-  return false
-}
-
-async function putRecord(
-  record: LocalDocumentRecord
-): Promise<LocalDocumentRecord> {
+async function updateRecord(
+  slug: string,
+  update: (
+    existing: Partial<LocalDocumentRecord> | null
+  ) => LocalDocumentRecord | null
+): Promise<LocalDocumentRecord | null> {
   const db = await openDb()
 
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
-    const request = store.put(record)
-
-    request.onsuccess = () => resolve(record)
-    request.onerror = () =>
-      reject(request.error || new Error('Failed to save local document'))
-
-    tx.oncomplete = () => db.close()
-    tx.onerror = () => db.close()
-    tx.onabort = () => db.close()
+    let record: LocalDocumentRecord | null = null
+    const request = store.get(slug)
+    request.onsuccess = () => {
+      record = update(
+        (request.result as Partial<LocalDocumentRecord> | undefined) || null
+      )
+      if (record) store.put(record)
+    }
+    tx.oncomplete = () => {
+      db.close()
+      resolve(record)
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error || new Error('Failed to save local document'))
+    }
+    tx.onabort = () => {
+      db.close()
+      reject(tx.error || new Error('Failed to save local document'))
+    }
   })
 }
 
@@ -339,19 +333,24 @@ function resolveTitleOnSave(
 
   if (titleIsCustom && existingTitle) {
     return {
-      title: truncateDocumentTitle(existingTitle),
+      title: existingTitle,
       titleIsCustom: true,
     }
   }
 
   if (existingTitle) {
     return {
-      title: truncateDocumentTitle(existingTitle),
+      title: existingTitle,
       titleIsCustom: false,
     }
   }
 
-  return { title: fallback, titleIsCustom: false }
+  return {
+    title: existing
+      ? deriveDocumentTitle(existing.content || '', type)
+      : fallback,
+    titleIsCustom: false,
+  }
 }
 
 /**
@@ -365,27 +364,29 @@ export async function saveLocalDocument(
     return null
   }
 
-  const existing = await getRawBySlug(input.slug)
-  const { title, titleIsCustom } = resolveTitleOnSave(
-    input.content,
-    input.type,
-    existing
-  )
+  return updateRecord(input.slug, (existing) => {
+    const { title, titleIsCustom } = resolveTitleOnSave(
+      input.content,
+      input.type,
+      existing
+    )
 
-  const record: LocalDocumentRecord = {
-    slug: input.slug,
-    type: input.type,
-    mode: input.mode,
-    content: input.content,
-    isPrivate: input.isPrivate,
-    accessType: input.accessType,
-    updatedAt: Date.now(),
-    title,
-    titleIsCustom,
-    preview: normalizePreview(input.content),
-  }
+    const record: LocalDocumentRecord = {
+      ...existing,
+      slug: input.slug,
+      type: input.type,
+      mode: input.mode,
+      content: input.content,
+      isPrivate: input.isPrivate,
+      accessType: input.accessType,
+      updatedAt: Date.now(),
+      title,
+      titleIsCustom,
+      preview: normalizePreview(input.content),
+    }
 
-  return putRecord(record)
+    return record
+  })
 }
 
 /**
@@ -400,37 +401,39 @@ export async function updateLocalDocumentTitle(
     return null
   }
 
-  const existing = await getRawBySlug(slug)
-  if (!existing?.slug || !existing.type) {
-    return null
-  }
+  return updateRecord(slug, (existing) => {
+    if (!existing?.slug || !existing.type) {
+      return null
+    }
 
-  const trimmed = nextTitle.trim()
-  let title: string
-  let titleIsCustom: boolean
+    const trimmed = nextTitle.trim()
+    let title: string
+    let titleIsCustom: boolean
 
-  if (!trimmed) {
-    title = DEFAULT_DOCUMENT_TITLE[existing.type]
-    titleIsCustom = false
-  } else {
-    title = truncateDocumentTitle(trimmed)
-    titleIsCustom = true
-  }
+    if (!trimmed) {
+      title = DEFAULT_DOCUMENT_TITLE[existing.type]
+      titleIsCustom = false
+    } else {
+      title = trimmed.slice(0, TITLE_MAX_LENGTH)
+      titleIsCustom = true
+    }
 
-  const record = ensureRecordShape({
-    slug: existing.slug,
-    type: existing.type,
-    mode: existing.mode,
-    content: existing.content || '',
-    isPrivate: existing.isPrivate,
-    accessType: existing.accessType,
-    preview: existing.preview,
-    title,
-    titleIsCustom,
-    updatedAt: Date.now(),
+    const record = ensureRecordShape({
+      ...existing,
+      slug: existing.slug,
+      type: existing.type,
+      mode: existing.mode,
+      content: existing.content || '',
+      isPrivate: existing.isPrivate,
+      accessType: existing.accessType,
+      preview: existing.preview,
+      title,
+      titleIsCustom,
+      updatedAt: Date.now(),
+    })
+
+    return record
   })
-
-  return putRecord(record)
 }
 
 export async function getLocalDocumentBySlug(
@@ -452,15 +455,6 @@ export async function getLocalDocumentBySlug(
       content: string
     }
   )
-
-  // Lazy backfill older records missing title / titleIsCustom
-  if (needsTitleBackfill(raw)) {
-    try {
-      await putRecord(record)
-    } catch {
-      // Display still works even if persist fails
-    }
-  }
 
   return record
 }
@@ -505,14 +499,6 @@ export async function listLocalDocuments(): Promise<LocalDocumentRecord[]> {
       }
     )
     records.push(record)
-
-    if (needsTitleBackfill(raw)) {
-      try {
-        await putRecord(record)
-      } catch {
-        // Ignore backfill persistence errors
-      }
-    }
   }
 
   records.sort((a, b) => b.updatedAt - a.updatedAt)

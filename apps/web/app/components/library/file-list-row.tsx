@@ -241,7 +241,7 @@ export function FileListRow({
                   variant='secondary'
                   onClick={cancel}
                   disabled={saving}
-                  className='text-[#334155]'
+                  className='text-[var(--jr-text-2)]'
                   data-testid='file-rename-cancel'
                 >
                   Cancel
@@ -270,7 +270,7 @@ export function FileListRow({
                   target='_blank'
                   rel='noopener noreferrer'
                   data-testid='file-title'
-                  className='truncate text-sm font-semibold text-[var(--jr-text)] no-underline hover:text-[var(--jr-accent-hover)]'
+                  className='max-w-full self-start truncate text-sm font-semibold text-[var(--jr-text)] no-underline hover:text-[var(--jr-accent-hover)]'
                 >
                   {file.title}
                 </Link>

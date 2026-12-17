@@ -8,7 +8,7 @@ import {
   FileListToolbar,
 } from '../library/file-list-toolbar'
 import { FileListRow } from '../library/file-list-row'
-import { FileListTable } from '../library/file-list-table'
+import { FileListSkeleton, FileListTable } from '../library/file-list-table'
 import { useFileListFilters } from '@/hooks/use-file-list-filters'
 import { useLabels } from '@/hooks/use-labels'
 import { mergeLabelCatalog } from '@/lib/label-catalog'
@@ -20,7 +20,7 @@ export interface ProjectFilesSectionProps {
   projectId: string
   /** Slug of a newly created file that should open in rename mode. */
   editingSlug?: string | null
-  onRename: (file: RemoteFile, title: string) => Promise<void>
+  onRename: (file: RemoteFile, title: string) => Promise<RemoteFile | void>
   onMoveOut: (file: RemoteFile) => void
   onDelete: (file: RemoteFile) => void
   onEditingEnd?: () => void
@@ -38,11 +38,11 @@ export function ProjectFilesSection({
   onEditingEnd,
   onLabelsUpdated,
 }: ProjectFilesSectionProps) {
-  const f = useFileListFilters(files)
+  const f = useFileListFilters(files, projectId)
   const labelsApi = useLabels(projectId)
   const catalog = useMemo(
-    () => mergeLabelCatalog(labelsApi.labels, files),
-    [labelsApi.labels, files]
+    () => mergeLabelCatalog(labelsApi.labels, f.visible),
+    [labelsApi.labels, f.visible]
   )
   const canEdit = role === 'owner' || role === 'editor'
   const canCreateLabel = role === 'owner'
@@ -59,18 +59,22 @@ export function ProjectFilesSection({
   return (
     <div data-testid='project-files-section' className='flex flex-col gap-3'>
       <FileListToolbar
-        totalCount={files.length}
+        totalCount={f.totalFiles}
         testIdPrefix='project'
         query={f.query}
         type={f.type}
         sort={f.sort}
         date={f.date}
+        dateRange={f.dateRange}
         filtersActive={f.filtersActive}
         onQueryChange={f.setQuery}
         onTypeChange={f.setType}
         onSortChange={f.setSort}
         onDateChange={f.setDate}
+        onDateRangeChange={f.setDateRange}
         onReset={f.resetFilters}
+        onRefresh={f.refresh}
+        refreshing={f.refreshing}
         labels={catalog}
         labelIds={f.labelIds}
         onToggleLabel={f.toggleLabelFilter}
@@ -79,7 +83,23 @@ export function ProjectFilesSection({
         onCreateLabel={canCreateLabel ? handleCreateLabel : undefined}
       />
 
-      {files.length === 0 ? (
+      {f.loading ? (
+        <FileListSkeleton rows={f.pageSize} />
+      ) : f.error ? (
+        <div
+          role='alert'
+          className='rounded-xl border border-[var(--jr-border)] p-4 text-sm text-[var(--jr-danger)]'
+        >
+          {f.error}{' '}
+          <button
+            type='button'
+            onClick={f.retry}
+            className='font-semibold underline'
+          >
+            Retry
+          </button>
+        </div>
+      ) : f.totalFiles === 0 ? (
         <EmptyState
           testId='project-files-empty'
           icon={<FileText size={20} />}
@@ -89,7 +109,7 @@ export function ProjectFilesSection({
               : 'No files in this project yet.'
           }
         />
-      ) : f.sorted.length === 0 ? (
+      ) : f.total === 0 ? (
         <EmptyState
           testId='project-files-no-results'
           description={
@@ -109,7 +129,7 @@ export function ProjectFilesSection({
               context='project'
               canEdit={canEdit}
               initialEditing={editingSlug === file.slug}
-              onRename={onRename}
+              onRename={(file, title) => f.rename(file, title, onRename)}
               onMove={onMoveOut}
               onDelete={onDelete}
               onEditingEnd={
@@ -125,11 +145,13 @@ export function ProjectFilesSection({
       )}
 
       <FileListPagination
-        hidden={f.showAll ? 0 : f.hidden}
-        canCollapse={f.canCollapse}
+        page={f.page}
+        pageSize={f.pageSize}
+        total={f.total}
+        loading={f.loading}
         testIdPrefix='project'
-        onShowMore={() => f.setShowAll(true)}
-        onCollapse={() => f.setShowAll(false)}
+        onPageChange={f.setPage}
+        onPageSizeChange={f.setPageSize}
       />
     </div>
   )

@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { InviteAcceptPage } from '@/app/components/invites/invite-accept-page'
 import { LibraryPage } from '@/app/components/library/library-page'
 import { isProjectsEnabled } from '@/lib/feature-flags'
+import { buildSignInUrl } from '@/lib/auth-navigation'
 
 export const metadata: Metadata = {
   title: 'Your library',
@@ -21,15 +22,17 @@ export default async function WorkspacePage({ searchParams }: Props) {
   const params = await searchParams
   const invite = Array.isArray(params.invite) ? params.invite[0] : params.invite
 
-  const { userId, redirectToSignIn } = await auth()
+  const { userId } = await auth()
   if (!userId) {
     // Signed-out visitors hit sign-in first, then land back here with the
     // invite token preserved in the URL.
-    return redirectToSignIn({
-      returnBackUrl: invite
-        ? `/workspace?invite=${encodeURIComponent(invite)}`
-        : '/workspace',
-    })
+    redirect(
+      buildSignInUrl(
+        invite
+          ? `/workspace?invite=${encodeURIComponent(invite)}`
+          : '/workspace'
+      )
+    )
   }
 
   if (invite) return <InviteAcceptPage token={invite} />

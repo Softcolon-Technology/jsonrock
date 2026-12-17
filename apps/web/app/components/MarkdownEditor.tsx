@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useMemo } from 'react'
+import './ui/checkbox.css'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -24,6 +25,8 @@ import {
 } from 'lucide-react'
 import { MermaidDiagram, preloadMermaid } from './editor/MermaidDiagram'
 import { FencedCodeBlock } from './editor/FencedCodeBlock'
+import { FileSearch, type SearchMatch } from './editor/file-search'
+import './editor/file-search.css'
 import {
   MarkdownFormatToolbar,
   toggleInlineWrap,
@@ -560,7 +563,7 @@ const buildMdComponents = (): React.ComponentProps<
       checked={checked}
       disabled={disabled}
       readOnly
-      className='mr-2 accent-emerald-500 cursor-default'
+      className={cn('mr-2 align-middle', type === 'checkbox' && 'jr-checkbox')}
     />
   ),
   // Footnotes section
@@ -769,10 +772,17 @@ export default function MarkdownEditor({
   const [isDragging, setIsDragging] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
   const [showToc, setShowToc] = useState(false)
+  const [mobilePane, setMobilePane] = useState<'source' | 'preview'>('source')
+  const [searchHighlights, setSearchHighlights] = useState<{
+    matches: SearchMatch[]
+    active: number
+  }>({ matches: [], active: -1 })
+  const [sourceWidth, setSourceWidth] = useState(0)
   // Default expanded (false); hydrate from localStorage after mount (SSR-safe).
   const [isSourceCollapsed, setIsSourceCollapsed] = useState(false)
   const containerRef = React.useRef<HTMLDivElement>(null)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+  const searchMirrorRef = React.useRef<HTMLDivElement>(null)
   const previewRef = React.useRef<HTMLDivElement>(null)
   /** Live width while dragging — avoids re-rendering the preview every move. */
   const leftWidthRef = React.useRef(50)
@@ -787,6 +797,48 @@ export default function MarkdownEditor({
 
   const effectivelyCollapsed = sharePreviewOnly || isSourceCollapsed
   const effectivelyReadOnly = readOnly || sharePreviewOnly
+
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea || typeof ResizeObserver === 'undefined') return
+    const update = () => setSourceWidth(textarea.clientWidth)
+    const observer = new ResizeObserver(update)
+    observer.observe(textarea)
+    update()
+    return () => observer.disconnect()
+  }, [sharePreviewOnly])
+
+  React.useLayoutEffect(() => {
+    const textarea = textareaRef.current
+    const mirror = searchMirrorRef.current
+    if (textarea && mirror)
+      mirror.style.transform = `translate(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px)`
+  }, [searchHighlights])
+
+  const highlightedSource = useMemo(() => {
+    const parts: React.ReactNode[] = []
+    let offset = 0
+    searchHighlights.matches.forEach((match, index) => {
+      parts.push(content.slice(offset, match.start))
+      parts.push(
+        <mark
+          key={`${match.start}-${match.end}`}
+          className={cn(
+            'jr-search-match !text-transparent',
+            index === searchHighlights.active && 'jr-search-match-active'
+          )}
+          data-active-search-match={
+            index === searchHighlights.active || undefined
+          }
+        >
+          {content.slice(match.start, match.end)}
+        </mark>
+      )
+      offset = match.end
+    })
+    parts.push(content.slice(offset))
+    return parts
+  }, [content, searchHighlights])
 
   useEffect(() => {
     if (sharePreviewOnly) return
@@ -998,16 +1050,43 @@ export default function MarkdownEditor({
     <div
       ref={containerRef}
       className={cn(
-        'flex h-full w-full overflow-hidden bg-white dark:bg-[#050505] flex-col md:flex-row relative',
+        'flex h-full min-h-0 w-full overflow-hidden bg-white dark:bg-[#050505] flex-col lg:flex-row relative',
         isDragging && 'select-none'
       )}
       style={{ '--editor-left-width': `${leftWidth}%` } as React.CSSProperties}
     >
+      {!sharePreviewOnly && (
+        <div
+          role='tablist'
+          aria-label='Markdown view'
+          className='flex shrink-0 gap-1 border-b border-zinc-200 bg-zinc-50 p-1.5 dark:border-zinc-800 dark:bg-zinc-900 lg:hidden'
+        >
+          {(['source', 'preview'] as const).map((pane) => (
+            <button
+              key={pane}
+              type='button'
+              role='tab'
+              aria-selected={mobilePane === pane}
+              onClick={() => setMobilePane(pane)}
+              className={cn(
+                'flex-1 rounded-md px-3 py-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500',
+                mobilePane === pane
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-800'
+              )}
+            >
+              {pane === 'source' ? 'Markdown' : 'Preview'}
+            </button>
+          ))}
+        </div>
+      )}
       {/* ── Left Pane — Raw Editor ─────────────────────────────────────── */}
-      {!effectivelyCollapsed && (
+      {!sharePreviewOnly && (
         <div
           className={cn(
-            'w-full md:w-(--editor-left-width) min-w-50 border-r border-zinc-200 dark:border-zinc-800 overflow-hidden flex flex-col relative transition-colors duration-200',
+            'min-h-0 w-full flex-1 lg:w-(--editor-left-width) lg:flex-none lg:min-w-50 border-r border-zinc-200 dark:border-zinc-800 overflow-hidden flex-col relative transition-colors duration-200',
+            mobilePane === 'source' ? 'flex' : 'hidden',
+            isSourceCollapsed ? 'lg:hidden' : 'lg:flex',
             isDragOver ? 'bg-emerald-500/5 dark:bg-emerald-500/10' : ''
           )}
           onDragOver={handleDragOver}
@@ -1032,6 +1111,34 @@ export default function MarkdownEditor({
               Markdown
             </span>
             <div className='flex-1' />
+            <FileSearch
+              text={content}
+              onOpen={() => {
+                setMobilePane('source')
+                setIsSourceCollapsed(false)
+              }}
+              onHighlights={(matches, active) => {
+                setSearchHighlights({ matches, active })
+                if (active < 0) return
+                requestAnimationFrame(() => {
+                  const textarea = textareaRef.current
+                  const mark =
+                    searchMirrorRef.current?.querySelector<HTMLElement>(
+                      '[data-active-search-match]'
+                    )
+                  if (!textarea || !mark) return
+                  const top = mark.offsetTop
+                  if (
+                    top < textarea.scrollTop ||
+                    top > textarea.scrollTop + textarea.clientHeight - 28
+                  )
+                    textarea.scrollTop = Math.max(
+                      0,
+                      top - textarea.clientHeight / 3
+                    )
+                })
+              }}
+            />
             <button
               onClick={() => {
                 if (slug) handleMarkdownDownload(content, 'document.md')
@@ -1059,62 +1166,84 @@ export default function MarkdownEditor({
               onChange={onChange}
             />
           )}
-          <textarea
-            ref={textareaRef}
-            className='flex-1 w-full p-5 bg-white dark:bg-[#09090b] resize-none focus:outline-none dark:text-zinc-200 font-mono text-sm leading-7 caret-emerald-500 selection:bg-emerald-500/20 overflow-y-auto [overflow-anchor:none]'
-            value={content}
-            onChange={(e) => onChange(e.target.value)}
-            onScroll={onTextareaScroll}
-            onKeyDown={(e) => {
-              if (effectivelyReadOnly) return
-              const mod = e.metaKey || e.ctrlKey
-              if (!mod) return
-              const el = textareaRef.current
-              if (!el) return
-              const start = el.selectionStart
-              const end = el.selectionEnd
-              const applyWrap = (marker: string, ph: string) => {
-                e.preventDefault()
-                const edit = toggleInlineWrap(content, start, end, marker, ph)
-                onChange(edit.next)
-                requestAnimationFrame(() => {
-                  el.focus()
-                  el.setSelectionRange(edit.selStart, edit.selEnd)
-                })
+          <div className='relative min-h-0 flex-1 bg-white dark:bg-[#09090b]'>
+            {searchHighlights.matches.length > 0 && (
+              <div
+                aria-hidden='true'
+                className='pointer-events-none absolute inset-0 overflow-hidden'
+              >
+                <div
+                  ref={searchMirrorRef}
+                  style={{ width: sourceWidth || '100%' }}
+                  className='absolute left-0 top-0 box-border whitespace-pre-wrap break-words p-4 font-mono text-base leading-7 text-transparent sm:p-5 lg:text-sm'
+                >
+                  {highlightedSource}
+                  {content.endsWith('\n') ? '\n' : ''}
+                </div>
+              </div>
+            )}
+            <textarea
+              ref={textareaRef}
+              className='relative h-full w-full p-4 sm:p-5 bg-transparent resize-none focus:outline-none dark:text-zinc-200 font-mono text-base lg:text-sm leading-7 caret-emerald-500 selection:bg-emerald-500/20 overflow-y-auto [overflow-anchor:none]'
+              value={content}
+              onChange={(e) => onChange(e.target.value)}
+              onScroll={(event) => {
+                if (searchMirrorRef.current)
+                  searchMirrorRef.current.style.transform = `translate(${-event.currentTarget.scrollLeft}px, ${-event.currentTarget.scrollTop}px)`
+                onTextareaScroll()
+              }}
+              onKeyDown={(e) => {
+                if (effectivelyReadOnly) return
+                const mod = e.metaKey || e.ctrlKey
+                if (!mod) return
+                const el = textareaRef.current
+                if (!el) return
+                const start = el.selectionStart
+                const end = el.selectionEnd
+                const applyWrap = (marker: string, ph: string) => {
+                  e.preventDefault()
+                  const edit = toggleInlineWrap(content, start, end, marker, ph)
+                  onChange(edit.next)
+                  requestAnimationFrame(() => {
+                    el.focus()
+                    el.setSelectionRange(edit.selStart, edit.selEnd)
+                  })
+                }
+                if (e.key === 'b') applyWrap('**', 'bold')
+                if (e.key === 'i') applyWrap('*', 'italic')
+                if (e.key === 'k') {
+                  e.preventDefault()
+                  let s = start
+                  let en = end
+                  while (s < en && /\s/.test(content[s]!)) s++
+                  while (en > s && /\s/.test(content[en - 1]!)) en--
+                  const leading = content.slice(start, s)
+                  const trailing = content.slice(en, end)
+                  const inner = content.slice(s, en) || 'link'
+                  const next =
+                    content.slice(0, start) +
+                    leading +
+                    '[' +
+                    inner +
+                    '](https://)' +
+                    trailing +
+                    content.slice(end)
+                  onChange(next)
+                  requestAnimationFrame(() => {
+                    el.focus()
+                    const urlStart =
+                      start + leading.length + 1 + inner.length + 2
+                    el.setSelectionRange(urlStart, urlStart + 'https://'.length)
+                  })
+                }
+              }}
+              readOnly={effectivelyReadOnly}
+              placeholder={
+                '# Hello!\n\nStart writing markdown...\n\n- Use **bold**, *italic*\n- Add `code` blocks\n- Create tables, lists & more\n- Write $math$ or $$LaTeX$$\n- Draw ```mermaid diagrams```'
               }
-              if (e.key === 'b') applyWrap('**', 'bold')
-              if (e.key === 'i') applyWrap('*', 'italic')
-              if (e.key === 'k') {
-                e.preventDefault()
-                let s = start
-                let en = end
-                while (s < en && /\s/.test(content[s]!)) s++
-                while (en > s && /\s/.test(content[en - 1]!)) en--
-                const leading = content.slice(start, s)
-                const trailing = content.slice(en, end)
-                const inner = content.slice(s, en) || 'link'
-                const next =
-                  content.slice(0, start) +
-                  leading +
-                  '[' +
-                  inner +
-                  '](https://)' +
-                  trailing +
-                  content.slice(end)
-                onChange(next)
-                requestAnimationFrame(() => {
-                  el.focus()
-                  const urlStart = start + leading.length + 1 + inner.length + 2
-                  el.setSelectionRange(urlStart, urlStart + 'https://'.length)
-                })
-              }
-            }}
-            readOnly={effectivelyReadOnly}
-            placeholder={
-              '# Hello!\n\nStart writing markdown...\n\n- Use **bold**, *italic*\n- Add `code` blocks\n- Create tables, lists & more\n- Write $math$ or $$LaTeX$$\n- Draw ```mermaid diagrams```'
-            }
-            spellCheck={false}
-          />
+              spellCheck={false}
+            />
+          </div>
         </div>
       )}
 
@@ -1125,7 +1254,7 @@ export default function MarkdownEditor({
           aria-orientation='vertical'
           aria-label='Resize editor and preview'
           className={cn(
-            'hidden md:flex w-1.5 bg-transparent hover:bg-[#00B3B7]/30 dark:hover:bg-[#00B3B7]/20 cursor-col-resize z-40 items-center justify-center shrink-0 touch-none',
+            'hidden lg:flex w-1.5 bg-transparent hover:bg-[#00B3B7]/30 dark:hover:bg-[#00B3B7]/20 cursor-col-resize z-40 items-center justify-center shrink-0 touch-none',
             isDragging && 'bg-[#00B3B7]/40'
           )}
           onPointerDown={startResizing}
@@ -1138,7 +1267,8 @@ export default function MarkdownEditor({
       {/* ── Right Pane — Preview ──────────────────────────────────────── */}
       <div
         className={cn(
-          'flex-1 overflow-hidden bg-white dark:bg-[#0a0a0a] min-w-50 flex flex-col relative',
+          'min-h-0 flex-1 overflow-hidden bg-white dark:bg-[#0a0a0a] lg:min-w-50 flex-col relative lg:flex',
+          sharePreviewOnly || mobilePane === 'preview' ? 'flex' : 'hidden',
           isDragging && 'pointer-events-none'
         )}
       >
@@ -1165,7 +1295,7 @@ export default function MarkdownEditor({
               }
               aria-pressed={isSourceCollapsed}
               className={cn(
-                'flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer',
+                'hidden lg:flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer',
                 isSourceCollapsed
                   ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-500 hover:bg-zinc-200/50 dark:hover:bg-zinc-700/50'
@@ -1184,6 +1314,8 @@ export default function MarkdownEditor({
             <button
               onClick={() => setShowToc((v) => !v)}
               title='Table of Contents'
+              aria-label='Table of contents'
+              aria-pressed={showToc}
               className={cn(
                 'flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors',
                 showToc
@@ -1192,7 +1324,7 @@ export default function MarkdownEditor({
               )}
             >
               <List size={14} />
-              <span className='sr-only md:not-sr-only'>ToC</span>
+              <span>Contents</span>
             </button>
           )}
 
@@ -1202,6 +1334,7 @@ export default function MarkdownEditor({
                 handlePdfDownload(previewRef.current, 'document.pdf')
             }}
             disabled={!slug}
+            aria-label='Download as PDF'
             title={
               !slug
                 ? 'Save or create document first to download'
@@ -1215,7 +1348,7 @@ export default function MarkdownEditor({
             )}
           >
             <Download size={14} />
-            <span className='sr-only md:not-sr-only'>PDF</span>
+            <span>PDF</span>
           </button>
           <button
             onClick={() => {
@@ -1223,6 +1356,7 @@ export default function MarkdownEditor({
                 handleDocDownload(previewRef.current.innerHTML, 'document.doc')
             }}
             disabled={!slug}
+            aria-label='Download as Word document'
             title={
               !slug
                 ? 'Save or create document first to download'
@@ -1236,7 +1370,7 @@ export default function MarkdownEditor({
             )}
           >
             <Download size={14} />
-            <span className='sr-only md:not-sr-only'>DOC</span>
+            <span>DOC</span>
           </button>
         </div>
 
@@ -1251,7 +1385,7 @@ export default function MarkdownEditor({
 
           <div
             ref={previewRef}
-            className='h-full overflow-y-auto p-8 [overflow-anchor:none] select-text'
+            className='h-full overflow-auto p-4 sm:p-6 lg:p-8 [overflow-anchor:none] select-text break-words'
             onScroll={effectivelyCollapsed ? undefined : onPreviewScroll}
           >
             {debouncedContent.trim() ? (

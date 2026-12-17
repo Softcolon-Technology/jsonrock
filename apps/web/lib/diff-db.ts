@@ -36,8 +36,18 @@ export async function saveDiff(diff: Omit<DiffRecord, 'id'>): Promise<number> {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
     const request = store.add(diff)
-    request.onsuccess = () => resolve(request.result as number)
-    request.onerror = () => reject(request.error)
+    tx.oncomplete = () => {
+      db.close()
+      resolve(request.result as number)
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error || request.error)
+    }
+    tx.onabort = () => {
+      db.close()
+      reject(tx.error || new Error('Save was cancelled'))
+    }
   })
 }
 
@@ -58,11 +68,21 @@ export async function updateDiff(
         return
       }
       const updated = { ...existing, ...diff, updatedAt: Date.now() }
-      const putReq = store.put(updated)
-      putReq.onsuccess = () => resolve()
-      putReq.onerror = () => reject(putReq.error)
+      store.put(updated)
     }
     getReq.onerror = () => reject(getReq.error)
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error)
+    }
+    tx.onabort = () => {
+      db.close()
+      reject(tx.error || new Error('Update was cancelled'))
+    }
   })
 }
 
@@ -80,6 +100,9 @@ export async function getAllDiffs(): Promise<DiffRecord[]> {
       resolve(results)
     }
     request.onerror = () => reject(request.error)
+    tx.oncomplete = () => db.close()
+    tx.onerror = () => db.close()
+    tx.onabort = () => db.close()
   })
 }
 
@@ -91,6 +114,9 @@ export async function getDiff(id: number): Promise<DiffRecord | undefined> {
     const request = store.get(id)
     request.onsuccess = () => resolve(request.result as DiffRecord | undefined)
     request.onerror = () => reject(request.error)
+    tx.oncomplete = () => db.close()
+    tx.onerror = () => db.close()
+    tx.onabort = () => db.close()
   })
 }
 
@@ -100,7 +126,17 @@ export async function deleteDiff(id: number): Promise<void> {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
     const request = store.delete(id)
-    request.onsuccess = () => resolve()
-    request.onerror = () => reject(request.error)
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error || request.error)
+    }
+    tx.onabort = () => {
+      db.close()
+      reject(tx.error || new Error('Delete was cancelled'))
+    }
   })
 }

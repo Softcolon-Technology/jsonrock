@@ -39,6 +39,8 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { ConfirmDialog } from './ui/ConfirmDialog'
+import { FileSearch } from './editor/file-search'
+import { useMonacoFileSearch } from './editor/use-monaco-file-search'
 
 function useMinWidth(minPx: number) {
   const [matches, setMatches] = useState(false)
@@ -52,7 +54,6 @@ function useMinWidth(minPx: number) {
   return matches
 }
 
-const DRAFT_KEY = 'jsonrock-html-draft'
 const PREVIEW_MSG_SOURCE = 'jsonrock-html-preview'
 
 type OsKind = 'mac' | 'windows' | 'linux' | 'unknown'
@@ -557,7 +558,7 @@ const HtmlEditor: React.FC<HtmlEditorProps> = ({
   const [zoom, setZoom] = useState(100)
   const [leftWidth, setLeftWidth] = useState(50)
   const [consoleEntries, setConsoleEntries] = useState<ConsoleEntry[]>([])
-  const [showConsole, setShowConsole] = useState(true)
+  const [showConsole, setShowConsole] = useState(false)
   const [cdnOpen, setCdnOpen] = useState(false)
   const [customCdn, setCustomCdn] = useState('')
   const [isDragging, setIsDragging] = useState(false)
@@ -578,6 +579,7 @@ const HtmlEditor: React.FC<HtmlEditorProps> = ({
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const printFrameRef = useRef<HTMLIFrameElement | null>(null)
   const editorRef = useRef<any>(null)
+  const search = useMonacoFileSearch()
   const cdnMenuRef = useRef<HTMLDivElement>(null)
   const cdnButtonRef = useRef<HTMLButtonElement>(null)
   const dragStartX = useRef(0)
@@ -665,30 +667,6 @@ const HtmlEditor: React.FC<HtmlEditorProps> = ({
     },
     []
   )
-
-  // Persist draft when no slug yet
-  useEffect(() => {
-    if (slug || readOnly) return
-    try {
-      localStorage.setItem(DRAFT_KEY, content)
-    } catch {
-      /* ignore */
-    }
-  }, [content, slug, readOnly])
-
-  // Load draft once for new docs with default content
-  useEffect(() => {
-    if (slug || readOnly) return
-    try {
-      const draft = localStorage.getItem(DRAFT_KEY)
-      if (draft && (!content || content === DEFAULT_HTML)) {
-        onChange(draft)
-      }
-    } catch {
-      /* ignore */
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   // Parent message listener — mount once, before/independent of iframe srcdoc updates
   useEffect(() => {
@@ -814,6 +792,7 @@ const HtmlEditor: React.FC<HtmlEditorProps> = ({
 
   const onEditorMount: OnMount = (editor, monaco) => {
     editorRef.current = editor
+    search.attach(editor)
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       downloadHtml()
     })
@@ -1340,6 +1319,13 @@ const HtmlEditor: React.FC<HtmlEditorProps> = ({
 
         <div className='flex-1' />
 
+        <FileSearch
+          text={search.text}
+          onHighlights={search.onHighlights}
+          onOpen={() => {
+            if (!showSource) setViewMode('source')
+          }}
+        />
         <ToolbarTip label='Copy HTML to clipboard' feedback={tipFeedback.copy}>
           <button
             type='button'

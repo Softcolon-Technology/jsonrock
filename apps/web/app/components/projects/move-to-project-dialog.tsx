@@ -164,7 +164,7 @@ export function MoveToProjectDialog({
         <div className='flex gap-2'>
           <Button
             variant='secondary'
-            className='h-9 text-[#334155]'
+            className='h-9 text-[var(--jr-text-2)]'
             onClick={onClose}
             disabled={busy}
             data-testid='move-cancel'

@@ -28,7 +28,7 @@ export function PendingInviteRow({
         <Mail size={15} />
       </span>
       <div className='flex min-w-0 flex-1 flex-col gap-px'>
-        <span className='truncate font-semibold text-[#334155]'>
+        <span className='truncate font-semibold text-[var(--jr-text-2)]'>
           {invite.email}
         </span>
         <span className='flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--jr-muted)]'>
@@ -42,7 +42,7 @@ export function PendingInviteRow({
           variant='secondary'
           disabled={busy}
           onClick={() => onRevoke?.(invite)}
-          className='h-[30px] rounded-lg px-2.5 text-xs text-[#334155]'
+          className='h-[30px] rounded-lg px-2.5 text-xs text-[var(--jr-text-2)]'
           data-testid={`jr-revoke-${invite.token ?? invite.id}`}
         >
           Revoke

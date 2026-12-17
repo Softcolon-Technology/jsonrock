@@ -1,95 +1,94 @@
 'use client'
 
-import { cn } from '@/lib/utils'
-import { GitCompareArrows, Braces, Code2, File, FileText } from 'lucide-react'
+import {
+  Braces,
+  Code2,
+  File,
+  FileText,
+  GitCompareArrows,
+  LayoutGrid,
+} from 'lucide-react'
+import Link from 'next/link'
+import type { ShareType } from '@/app/iterface'
+import { draftUrl } from '@/lib/draft-navigation'
+import { isProjectsEnabled } from '@/lib/feature-flags'
 import HeaderLogo from '../components/editor/header/header-logo'
-import EditorActionBtn from '../components/button/editor-action-btn'
+import { NewDocumentMenu } from '../components/editor/header/new-document-menu'
 import { AccountMenu } from '../components/account-menu'
 import { InvitesBellMenu } from '../components/invites/invites-bell-menu'
-import { isProjectsEnabled } from '@/lib/feature-flags'
 
 interface DiffHeaderProps {
   isSaving?: boolean
+  onNavigate: (href: string) => void
 }
 
-const DiffHeader = ({ isSaving }: DiffHeaderProps) => {
+const items = [
+  { id: 'json', label: 'JSON', href: '/editor', icon: <Braces size={14} /> },
+  { id: 'text', label: 'Text', href: '/editor/text', icon: <File size={14} /> },
+  {
+    id: 'markdown',
+    label: 'Markdown',
+    href: '/editor/markdown',
+    icon: <FileText size={14} />,
+  },
+  {
+    id: 'html',
+    label: 'HTML',
+    href: '/editor/html',
+    icon: <Code2 size={14} />,
+  },
+  {
+    id: 'diff',
+    label: 'Diff checker',
+    href: '/diff',
+    icon: <GitCompareArrows size={14} />,
+  },
+]
+
+export default function DiffHeader({ isSaving, onNavigate }: DiffHeaderProps) {
   return (
     <header
       data-testid='diff-header'
-      className={cn(
-        'relative box-border flex h-[60px] shrink-0 items-center justify-between gap-4 border-b border-[var(--jr-border)] bg-[var(--jr-surface)] px-4 lg:px-7',
-        'max-sm:h-auto max-sm:flex-wrap max-sm:gap-2 max-sm:py-2.5'
-      )}
+      className='relative z-10 flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--jr-border)] bg-[var(--jr-surface)] px-3 py-2 lg:h-[60px] lg:flex-nowrap lg:gap-5 lg:px-5 lg:py-0'
     >
-      <div className='z-10 flex items-center gap-4'>
-        <HeaderLogo
-          type='json'
-          slug={null}
-          isValid={true}
-          viewMode='formatter'
-        />
+      <div className='shrink-0'>
+        <HeaderLogo type='json' slug={null} isValid viewMode='formatter' />
       </div>
-
-      <div className='absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 md:flex'>
-        <EditorActionBtn
-          href='/editor'
-          documentType='json'
-          label='New JSON'
-          title='Create New JSON'
-          icon={<Braces size={14} />}
-        />
-        <EditorActionBtn
-          href='/editor/text'
-          documentType='text'
-          label='New Text'
-          title='Create New Text Chat'
-          icon={<File size={14} />}
-        />
-        <EditorActionBtn
-          href='/editor/markdown'
-          documentType='markdown'
-          label='New Markdown'
-          title='Create New Markdown'
-          icon={<FileText size={14} />}
-        />
-        <EditorActionBtn
-          href='/editor/html'
-          documentType='html'
-          label='New HTML'
-          title='Create New HTML Viewer'
-          icon={<Code2 size={14} />}
-        />
-        <EditorActionBtn
-          href='/diff'
-          documentType='json'
-          label='Diff Checker'
-          title='Diff Checker'
-          icon={<GitCompareArrows size={14} />}
-          isActive={true}
-        />
+      <div className='flex h-7 min-w-0 flex-1 items-center border-l border-[var(--jr-border)] pl-3 text-sm font-semibold lg:flex-initial lg:pl-5'>
+        Diff Checker
       </div>
-
-      <div className='flex items-center gap-1.5 md:hidden'>
-        <EditorActionBtn
-          href='/editor'
-          documentType='json'
-          label='Editor'
-          title='Go to Editor'
-          icon={<Braces size={14} />}
-        />
-      </div>
-
-      <div className='z-10 flex items-center gap-2'>
+      <span className='hidden flex-1 lg:block' />
+      <div className='flex w-full shrink-0 items-center gap-2 lg:w-auto'>
+        <div className='mr-auto lg:mr-0'>
+          <NewDocumentMenu
+            items={items}
+            primaryId='diff'
+            primaryActionId='json'
+            onNavigate={(href) => {
+              if (href !== '/diff') onNavigate(href)
+            }}
+            onCreateFile={async (item) => draftUrl(item.id as ShareType)}
+            saveIntoProject={false}
+            onSaveIntoProjectChange={() => {}}
+          />
+        </div>
         {isSaving && (
           <span className='animate-pulse text-xs text-[var(--jr-muted)]'>
             Saving…
           </span>
         )}
+        <Link
+          href='/workspace'
+          aria-label='Workspace'
+          title='Workspace — files and projects'
+          className='inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--jr-border)] bg-[var(--jr-surface)] px-2.5 text-xs font-semibold text-[var(--jr-text)] no-underline hover:bg-[var(--jr-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jr-accent)]'
+        >
+          <LayoutGrid size={16} aria-hidden='true' />
+          <span className='max-md:hidden'>Workspace</span>
+        </Link>
         {isProjectsEnabled ? <InvitesBellMenu /> : null}
         <AccountMenu />
       </div>
     </header>
   )
 }
-
-export default DiffHeader

@@ -15,7 +15,6 @@ import {
   AlertTriangle,
   UploadCloud,
   X,
-  Loader2,
   Eye,
   EyeOff,
   PanelLeftOpen,
@@ -28,6 +27,9 @@ import {
 } from '@/lib/editor-word-wrap'
 
 import { getJsonParseError } from '@/lib/json-error'
+import { formatJsonLosslessly } from '@/lib/lossless-json'
+import { draftUrl, meaningfulContentChange } from '@/lib/draft-navigation'
+import { invalidateRemoteLibrary } from '@/lib/api/library-cache'
 
 import { getSocket } from '@/lib/socket'
 
@@ -40,7 +42,7 @@ import { InviteProvider } from '../components/invites/invite-provider'
 import { isProjectsEnabled } from '@/lib/feature-flags'
 import { useRemoteFile } from '@/hooks/use-remote-file'
 import Cookies from 'js-cookie'
-import { JsonRockLoader } from '../components/Loader'
+import { FullScreenLoader } from '../components/Loader'
 
 const JsonEditor = dynamic(() => import('../components/JsonEditor'), {
   ssr: false,
@@ -56,7 +58,7 @@ const TreeExplorer = dynamic(() => import('../components/TreeExplorer'), {
 const JSON_EDITOR_INPUT_OPTIONS = {
   padding: { top: 16, bottom: 100 },
 } as const
-import { getLayoutedElements, applyElkLayout } from '@/lib/graph-layout'
+import { applyElkLayout } from '@/lib/graph-layout'
 import { useJsonWorker, TreeNodeSlim } from '@/hooks/useJsonWorker'
 import { cn } from '@/lib/utils'
 import { useDebounce } from '@/hooks/useDebounce'
@@ -78,12 +80,13 @@ import {
   saveLocalDocument,
   updateLocalDocumentTitle,
 } from '@/lib/local-docs'
-import { takePendingDocumentTitle } from '@/hooks/use-document-title'
-import { renameFile } from '@/lib/api/files'
+import {
+  readPendingDocumentTitle,
+  takePendingDocumentTitle,
+} from '@/hooks/use-document-title'
 import {
   EditorTabSnapshot,
   getEditorTabSession,
-  patchEditorTabSession,
   setEditorTabSession,
 } from '@/lib/editor-tab-session'
 import {
@@ -224,10 +227,18 @@ interface HomeProps {
   featureMode?: ShareType
 }
 
-export default function Home({
-  initialRecord,
-  featureMode = 'json',
-}: HomeProps) {
+export default function EditorPage(props: HomeProps) {
+  const search = useSearchParams()
+  const params = useParams()
+  return (
+    <Home
+      key={`${params?.slug || 'scratch'}:${props.featureMode || 'json'}:${search?.get('draft') || ''}`}
+      {...props}
+    />
+  )
+}
+
+function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
   const router = useRouter()
   const params = useParams()
   const searchParams = useSearchParams()
@@ -256,9 +267,10 @@ export default function Home({
 
   // Session cache for this editor type. Header tab switches remount EditorPage
   // (different routes), so we hydrate from the in-memory store instead of defaults.
+  const draftId = searchParams?.get('draft')
   const cachedRootSession =
     !urlSlug && !initialRecord
-      ? getEditorTabSession(effectiveFeatureMode)
+      ? getEditorTabSession(effectiveFeatureMode, draftId)
       : undefined
 
   const [isLegacyDocument, setIsLegacyDocument] = useState<boolean>(
@@ -279,117 +291,73 @@ export default function Home({
       return initialRecord.json
     }
     if (cachedRootSession) return cachedRootSession.content
+    if (urlSlug || initialRecord) return ''
     return getDefaultEditorContent(effectiveFeatureMode)
   })
 
   const lastPersistedContentRef = React.useRef<string>(
     cachedRootSession?.lastPersistedContent ?? currentJsonContent
   )
+  const userEditedRef = React.useRef(
+    Boolean(
+      cachedRootSession &&
+      meaningfulContentChange(
+        cachedRootSession.lastPersistedContent,
+        cachedRootSession.content,
+        effectiveFeatureMode
+      )
+    )
+  )
+  const saveInFlightRef = React.useRef(false)
+  const createdSlugRef = React.useRef<string | null>(null)
+  const createRequestIdRef = React.useRef<string | null>(null)
+  // A browser-only record has a slug too, but that slug must never be PUT to
+  // the server. Unknown means the server could not be reached: do not guess.
+  const [localOrigin, setLocalOrigin] = useState<'local' | 'unknown' | null>(
+    null
+  )
+
+  useEffect(() => {
+    if (urlSlug || initialRecord) return
+    const focusContent = () => {
+      const editor = document.querySelector<HTMLElement>(
+        'main textarea, main [contenteditable="true"]'
+      )
+      if (!editor) return false
+      editor.focus()
+      return true
+    }
+    if (focusContent()) return
+    const observer = new MutationObserver(() => {
+      if (focusContent()) observer.disconnect()
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (
+        !slugRef.current &&
+        userEditedRef.current &&
+        meaningfulContentChange(
+          lastPersistedContentRef.current,
+          tabSnapshotRef.current.content,
+          tabSnapshotRef.current.type
+        )
+      ) {
+        event.preventDefault()
+        event.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [])
 
   // Clerk Authentication state
   const { isSignedIn, isLoaded: isUserLoaded } = useUser()
   const { getToken, isLoaded: isAuthLoaded, userId: clerkUserId } = useAuth()
   const { openSignIn } = useClerk()
-
-  /** Move a freshly created share into the pending project (once). */
-  const attachPendingProject = useCallback(
-    async (slug: string) => {
-      const projectId = pendingProjectIdRef.current
-      if (!projectId || !slug) return
-      try {
-        const token = await getToken()
-        if (!token) return
-        const res = await fetch(`/api/share/${encodeURIComponent(slug)}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ projectId }),
-        })
-        if (!res.ok) {
-          console.warn(
-            'Failed to attach file to project',
-            await res.text().catch(() => res.status)
-          )
-          return
-        }
-        pendingProjectIdRef.current = null
-        // Drop ?projectId= so refresh doesn't re-attach later docs.
-        try {
-          const url = new URL(window.location.href)
-          if (url.searchParams.has('projectId')) {
-            url.searchParams.delete('projectId')
-            const next = `${url.pathname}${url.search}${url.hash}`
-            window.history.replaceState(
-              { ...window.history.state, as: next, url: next },
-              '',
-              next
-            )
-          }
-        } catch {
-          // ignore URL cleanup errors
-        }
-      } catch (e) {
-        console.warn('Failed to attach file to project', e)
-      }
-    },
-    [getToken]
-  )
-
-  // [AUTH-DEBUG] TEMP — every render (do not remove until live diagnosis complete)
-  console.log(Date.now(), 'auth state: editor-page', {
-    isLoaded: isUserLoaded,
-    isAuthLoaded,
-    isSignedIn,
-    userId: clerkUserId ?? null,
-  })
-
-  // [AUTH-DEBUG] TEMP — wrap fetch once to log Clerk network timing/status
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const w = window as Window & { __authDebugFetchPatched?: boolean }
-    if (w.__authDebugFetchPatched) return
-    w.__authDebugFetchPatched = true
-
-    const originalFetch = window.fetch.bind(window)
-    window.fetch = async (...args: Parameters<typeof fetch>) => {
-      const input = args[0]
-      const url =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url
-      const isClerk = /clerk\.(com|accounts\.dev)|clerk\.|\/v1\//i.test(url)
-      const started = Date.now()
-      try {
-        const res = await originalFetch(...args)
-        if (isClerk) {
-          console.log(Date.now(), '[AUTH-DEBUG] clerk fetch', {
-            url,
-            status: res.status,
-            ok: res.ok,
-            ms: Date.now() - started,
-          })
-        }
-        return res
-      } catch (error) {
-        if (isClerk) {
-          console.log(Date.now(), '[AUTH-DEBUG] clerk fetch FAILED', {
-            url,
-            ms: Date.now() - started,
-            error: error instanceof Error ? error.message : String(error),
-          })
-        }
-        throw error
-      }
-    }
-
-    return () => {
-      // keep patch for session; clearing flag only on full reload
-    }
-  }, [])
 
   const pendingShareSettingsRef = React.useRef<{
     accessLevel: ShareAccessType
@@ -497,7 +465,7 @@ export default function Home({
 
   // Loading State
   const [isPageLoading, setIsPageLoading] = useState(
-    !!urlSlug && initialRecord?.slug !== urlSlug
+    Boolean(urlSlug || initialRecord?.slug)
   )
 
   // Share State
@@ -561,6 +529,16 @@ export default function Home({
   // Edit requires Workspace membership (owner/editor) or being the document
   // owner — share links are view-only and never grant edit via accessType.
   useEffect(() => {
+    if (localOrigin) {
+      setHasEditPermission(true)
+      setIsCurrentUserOwner(true)
+      return
+    }
+    if (!documentSlug && !urlSlug) {
+      setHasEditPermission(true)
+      setIsCurrentUserOwner(true)
+      return
+    }
     if (!isAuthLoaded || !isUserLoaded) return
 
     const ownsDocument = Boolean(
@@ -579,7 +557,9 @@ export default function Home({
     clerkUserId,
     documentOwnerId,
     documentSlug,
+    urlSlug,
     remoteFile?.role,
+    localOrigin,
     checkOwnership,
   ])
 
@@ -1051,7 +1031,7 @@ export default function Home({
   useLayoutEffect(() => {
     if (urlSlug || initialRecord) return
 
-    const cached = getEditorTabSession(featureMode)
+    const cached = getEditorTabSession(featureMode, draftId)
     if (!cached) return
 
     if (!hydratedFromCacheRef.current) {
@@ -1062,12 +1042,16 @@ export default function Home({
     setIsPageLoading(false)
   }, [urlSlug, initialRecord, featureMode, applyTabSnapshot, restoreSessionUrl])
 
-  // Initial SSR Hydration & Key Decryption
+  // Initial SSR hydration still needs client-side decryption before rendering.
+  const initialDecryptStartedRef = React.useRef(false)
   useEffect(() => {
-    if (initialRecord && initialRecord.slug) {
-      decryptAndApplyData(initialRecord)
-    }
-  }, []) // Mount only
+    if (!initialRecord?.slug || initialDecryptStartedRef.current) return
+    if (!isAuthLoaded || !isUserLoaded) return
+    initialDecryptStartedRef.current = true
+    void decryptAndApplyData(initialRecord).finally(() =>
+      setIsPageLoading(false)
+    )
+  }, [initialRecord, isAuthLoaded, isUserLoaded, decryptAndApplyData])
 
   // Sync state when URL slug changes (Navigation / Refresh)
   useEffect(() => {
@@ -1081,7 +1065,6 @@ export default function Home({
 
       if (isInitialMountRef.current) {
         isInitialMountRef.current = false
-        setIsPageLoading(false)
 
         const isOwnedOnClient = checkOwnership(urlSlug)
         if (isOwnedOnClient) {
@@ -1097,17 +1080,20 @@ export default function Home({
       const controller = new AbortController()
 
       const loadDocument = async () => {
+        let missingRemote = false
         try {
           const res = await fetch(`/api/share/${urlSlug}`, {
             signal: controller.signal,
           })
 
           if (!res.ok) {
+            missingRemote = res.status === 404
             throw new Error('Failed to load')
           }
 
           const data = await res.json()
           if (data && !data.error) {
+            setLocalOrigin(null)
             await decryptAndApplyData(data)
             return
           }
@@ -1119,6 +1105,9 @@ export default function Home({
           try {
             const localRecord = await getLocalDocumentBySlug(urlSlug)
             if (localRecord && !controller.signal.aborted) {
+              setLocalOrigin(missingRemote ? 'local' : 'unknown')
+              createdSlugRef.current = null
+              createRequestIdRef.current = null
               syncFromLocalRecord(localRecord)
               setToastState({
                 isOpen: true,
@@ -1132,6 +1121,11 @@ export default function Home({
           }
 
           console.error('Fetch error', err)
+          if (!controller.signal.aborted) {
+            setDecryptionError(
+              'Could not load this document. Check your connection and try again.'
+            )
+          }
         } finally {
           if (!controller.signal.aborted) {
             setIsPageLoading(false)
@@ -1153,7 +1147,7 @@ export default function Home({
       lastRootNavKeyRef.current = rootNavKey
       isInitialMountRef.current = false
 
-      const cached = getEditorTabSession(featureMode)
+      const cached = getEditorTabSession(featureMode, draftId)
       if (cached) {
         if (!hydratedFromCacheRef.current) {
           applyTabSnapshot(cached)
@@ -1165,6 +1159,7 @@ export default function Home({
       }
 
       const defaultContent = getDefaultEditorContent(featureMode)
+      setLocalOrigin(null)
 
       setCurrentJsonContent(defaultContent)
       setDocumentSlug(null)
@@ -1242,7 +1237,8 @@ export default function Home({
   }, [documentSlug, isPasswordLocked, isDocumentPrivate, isJsonValid])
 
   const isPageLoadingRef = React.useRef(isPageLoading)
-  isPageLoadingRef.current = isPageLoading
+  isPageLoadingRef.current =
+    isPageLoading || isOwnerUnlockPending || Boolean(decryptionError)
 
   const tabSnapshotRef = React.useRef<EditorTabSnapshot>({
     type: documentType,
@@ -1288,7 +1284,7 @@ export default function Home({
 
   useEffect(() => {
     if (isPageLoading) return
-    setEditorTabSession(documentType, tabSnapshotRef.current)
+    setEditorTabSession(documentType, tabSnapshotRef.current, draftId)
   }, [
     currentJsonContent,
     documentSlug,
@@ -1309,8 +1305,8 @@ export default function Home({
   useEffect(() => {
     return () => {
       const snapshot = tabSnapshotRef.current
-      if (isPageLoadingRef.current && !snapshot.slug) return
-      setEditorTabSession(snapshot.type, snapshot)
+      if (isPageLoadingRef.current) return
+      setEditorTabSession(snapshot.type, snapshot, draftId)
       if (!snapshot.slug || snapshot.isPasswordLocked) return
 
       void saveLocalDocument({
@@ -1454,7 +1450,24 @@ export default function Home({
   )
 
   const handleOpenLocalDocument = useCallback(
-    (record: LocalDocumentRecord) => {
+    async (record: LocalDocumentRecord) => {
+      setIsPageLoading(true)
+      let origin: 'local' | 'unknown' | null = 'unknown'
+      try {
+        const response = await fetch(
+          `/api/share/${encodeURIComponent(record.slug)}`
+        )
+        origin = response.ok
+          ? null
+          : response.status === 404
+            ? 'local'
+            : 'unknown'
+      } catch {
+        /* Preserve the local copy while offline; never assume a server file is absent. */
+      }
+      setLocalOrigin(origin)
+      createdSlugRef.current = null
+      createRequestIdRef.current = null
       syncFromLocalRecord(record)
       const nextUrl = getRouteForDocument(record.type, record.slug, record.mode)
 
@@ -1465,6 +1478,7 @@ export default function Home({
       )
 
       setIsHistoryModalOpen(false)
+      setIsPageLoading(false)
     },
     [getRouteForDocument, syncFromLocalRecord]
   )
@@ -1540,7 +1554,14 @@ export default function Home({
 
   useEffect(() => {
     if (!documentSlug) return
-    if (isPasswordLocked) return
+    if (debouncedContentForLocalStorage !== currentJsonContent) return
+    if (
+      isPasswordLocked ||
+      isPageLoading ||
+      isOwnerUnlockPending ||
+      decryptionError
+    )
+      return
 
     const modeToStore: JsonShareMode =
       documentType === 'json' ? currentViewMode : 'formatter'
@@ -1573,9 +1594,13 @@ export default function Home({
     documentType,
     currentViewMode,
     debouncedContentForLocalStorage,
+    currentJsonContent,
     isDocumentPrivate,
     userAccessLevel,
     isPasswordLocked,
+    isPageLoading,
+    isOwnerUnlockPending,
+    decryptionError,
   ])
 
   const handleUnlockDocument = async () => {
@@ -1732,108 +1757,9 @@ export default function Home({
     router.push('/editor')
   }
 
-  // New Button Handler
-  const handleCreateNewDocument = async (specificType?: ShareType) => {
-    const targetType =
-      typeof specificType === 'string' ? specificType : documentType
-    const isText = targetType === 'text'
-    const isMarkdown = targetType === 'markdown'
-    const isHtml = targetType === 'html'
-    const initialContent = isText
-      ? '<p style="font-size: 14pt">Type your text here...</p>'
-      : isMarkdown
-        ? '# Hello Markdown\n\nStart typing...'
-        : isHtml
-          ? DEFAULT_HTML_CONTENT
-          : '{\n  "project": "JSON ROCK",\n  "visualize": true,\n  "features": [\n    "Graph View",\n    "Tree View",\n    "Formatter"\n  ],\n  "metrics": {\n    "speed": 100,\n    "usability": "high"\n  }\n}'
-
-    setCurrentJsonContent(initialContent)
-    setDocumentSlug(null)
-    setIsLegacyDocument(false)
-    setShowMigrationBanner(false)
-    setIsDocumentPrivate(false)
-    setIsPreviewOnly(false)
-    setIsPrivacyLocked(false)
-    setUserAccessLevel('viewer')
-    setHasEditPermission(true)
-    setDocumentPassword('')
-    setDecryptionError(null)
-    setSyncedRemoteContent({
-      code: initialContent,
-      nonce: Date.now(),
-    })
-
-    if (!isText && !isMarkdown && !isHtml) {
-      setCurrentViewMode('formatter')
-    }
-
-    setIsAutoSaving(true)
-    try {
-      const { key, keyString } = await generateDocumentKey()
-      activeKeyRef.current = key
-      activeKeyStringRef.current = keyString
-      const { ciphertext, iv } = await encryptContent(initialContent, key)
-      encryptedPayloadRef.current = { ciphertext, iv }
-
-      let token: string | null = null
-      try {
-        token = await getToken()
-      } catch {
-        // anonymous create still works; project attach needs auth
-      }
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      }
-      if (token) headers.Authorization = `Bearer ${token}`
-      const contentKeyWrapped = token
-        ? await buildOwnerKeyWrapped(key, getToken)
-        : null
-
-      const res = await fetch('/api/share', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          schemaVersion: 2,
-          ciphertext,
-          iv,
-          mode: isText || isMarkdown || isHtml ? currentViewMode : 'formatter',
-          type: targetType,
-          accessType: 'editor',
-          isPrivate: false,
-          ...(contentKeyWrapped ? { contentKeyWrapped } : {}),
-        }),
-      })
-      const data = await res.json()
-      if (data.slug) {
-        setDocumentSlug(data.slug)
-        setUserAccessLevel(data.accessType || 'editor')
-        setHasEditPermission(true)
-        setIsCurrentUserOwner(true)
-        setDocumentType(data.type || targetType)
-        addOwnership(data.slug)
-        lastPersistedContentRef.current = initialContent
-        await attachPendingProject(data.slug)
-
-        const resolvedType = (data.type || targetType) as ShareType
-        const newUrl = buildDocumentUrl({
-          type: resolvedType,
-          slug: data.slug,
-          viewMode: 'formatter',
-          keyString,
-          projectId: navProjectId(),
-        })
-
-        window.history.pushState(
-          { ...window.history.state, as: newUrl, url: newUrl },
-          '',
-          newUrl
-        )
-      }
-    } catch (e) {
-      console.error('Failed to create new record', e)
-    } finally {
-      setIsAutoSaving(false)
-    }
+  // New always navigates to a separate local draft, including from saved files.
+  const handleCreateNewDocument = async (type: ShareType = documentType) => {
+    router.push(draftUrl(type, navProjectId()))
   }
 
   // Save Button Handler
@@ -2091,43 +2017,21 @@ export default function Home({
 
     try {
       const targetType = isJson ? 'json' : isMarkdown ? 'markdown' : 'text'
-      const { key, keyString } = await generateDocumentKey()
-      activeKeyRef.current = key
-      activeKeyStringRef.current = keyString
-      const { ciphertext, iv } = await encryptContent(fileContent, key)
-      encryptedPayloadRef.current = { ciphertext, iv }
-
-      const res = await fetch('/api/share', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ciphertext,
-          iv,
-          mode: isJson ? 'formatter' : 'visualize',
-          type: targetType,
-          accessType: 'editor',
-          isPrivate: false,
-        }),
-      })
-
-      const data = await res.json()
-      if (!res.ok) {
-        throw new Error(data.error || 'Upload failed')
-      }
-
+      userEditedRef.current = true
       if (isJson) setCurrentViewMode('formatter')
       setDocumentType(targetType)
-      setDocumentSlug(data.slug)
-      addOwnership(data.slug)
+      setDocumentSlug(null)
+      setIsLegacyDocument(false)
+      setShowMigrationBanner(false)
+      setIsDocumentPrivate(false)
+      setIsPrivacyLocked(false)
+      setUserAccessLevel('viewer')
+      setHasEditPermission(true)
+      activeKeyRef.current = null
+      activeKeyStringRef.current = null
+      encryptedPayloadRef.current = null
 
-      const newUrl = buildDocumentUrl({
-        type: targetType,
-        slug: data.slug,
-        viewMode: 'formatter',
-        keyString,
-        projectId: navProjectId(),
-      })
-
+      const newUrl = getEditorBasePath(targetType)
       window.history.pushState(
         { ...window.history.state, as: newUrl, url: newUrl },
         '',
@@ -2136,13 +2040,16 @@ export default function Home({
 
       setCurrentJsonContent(fileContent)
       setSyncedRemoteContent({ code: fileContent, nonce: Date.now() })
-      lastPersistedContentRef.current = fileContent
-
       setIsUploadModalOpen(false)
-      setIsFileUploading(false)
+      setToastState({
+        isOpen: true,
+        message: isSignedIn
+          ? 'File imported. Your changes will be saved automatically.'
+          : 'File imported into a local draft.',
+      })
     } catch (error) {
-      console.error(error)
-      triggerAlert('Upload Failed', (error as Error).message, 'error')
+      triggerAlert('Import Failed', (error as Error).message, 'error')
+    } finally {
       setIsFileUploading(false)
     }
   }
@@ -2187,11 +2094,57 @@ export default function Home({
         sharePassword?: string
         previewOnly?: boolean
       },
-      options?: { copyToClipboard?: boolean }
+      options?: { copyToClipboard?: boolean; autoSave?: boolean }
     ): Promise<string> => {
+      if (saveInFlightRef.current)
+        throw new Error('Save is already in progress. Please wait.')
+      if (localOrigin === 'unknown') {
+        triggerAlert(
+          'Cannot save online',
+          'The online file could not be checked. Reconnect and reopen it before saving online.',
+          'error'
+        )
+        throw new Error(
+          'The online file could not be checked. Reconnect and reopen it before saving online.'
+        )
+      }
+      if (
+        !documentSlug &&
+        !createdSlugRef.current &&
+        (!userEditedRef.current ||
+          !meaningfulContentChange(
+            lastPersistedContentRef.current,
+            currentJsonContent,
+            documentType
+          ))
+      ) {
+        triggerAlert(
+          'Edit your draft first',
+          'Change the document content before saving online.',
+          'error'
+        )
+        throw new Error('Change the document content before saving online.')
+      }
+      if (documentType === 'json') {
+        try {
+          formatJsonLosslessly(currentJsonContent)
+        } catch {
+          triggerAlert(
+            'Invalid JSON',
+            'Fix the JSON before saving. Your draft is unchanged.',
+            'error'
+          )
+          throw new Error('Fix the JSON before saving.')
+        }
+      }
+      saveInFlightRef.current = true
+      createRequestIdRef.current ||= draftId || crypto.randomUUID()
       setIsAutoSaving(true)
-      const method = documentSlug ? 'PUT' : 'POST'
-      const url = documentSlug ? `/api/share/${documentSlug}` : '/api/share'
+      const savedSlug =
+        createdSlugRef.current ||
+        (localOrigin === 'local' ? null : documentSlug)
+      const method = savedSlug ? 'PUT' : 'POST'
+      const url = savedSlug ? `/api/share/${savedSlug}` : '/api/share'
       const copyToClipboard = options?.copyToClipboard !== false
 
       try {
@@ -2236,6 +2189,10 @@ export default function Home({
           contentKeyWrapped = await buildOwnerKeyWrapped(key, getToken)
         }
 
+        const localTitle =
+          localOrigin === 'local' && documentSlug
+            ? (await getLocalDocumentBySlug(documentSlug))?.title
+            : null
         const res = await fetch(url, {
           method,
           headers,
@@ -2243,6 +2200,16 @@ export default function Home({
             schemaVersion: 2,
             ciphertext,
             iv,
+            ...(!savedSlug
+              ? {
+                  title:
+                    localTitle ||
+                    readPendingDocumentTitle() ||
+                    DEFAULT_DOCUMENT_TITLE[documentType],
+                  projectId: pendingProjectIdRef.current || undefined,
+                  createRequestId: createRequestIdRef.current,
+                }
+              : {}),
             salt: settings.isPrivateLink ? salt : undefined,
             mode: currentViewMode,
             isPrivate: settings.isPrivateLink,
@@ -2265,18 +2232,35 @@ export default function Home({
         setIsLegacyDocument(false)
         setShowMigrationBanner(false)
 
-        const newSlug = data.slug || documentSlug
+        const newSlug = data.slug || savedSlug
+        if (!newSlug)
+          throw new Error('Save did not return a document. Try again.')
+        createdSlugRef.current = newSlug
+        setLocalOrigin(null)
         if (newSlug) {
           setDocumentSlug(newSlug)
           addOwnership(newSlug)
+          lastPersistedContentRef.current = currentJsonContent
 
           const pendingTitle = takePendingDocumentTitle()
-          if (pendingTitle && !documentSlug) {
+          if (!savedSlug) {
             try {
-              await renameFile(getToken, newSlug, pendingTitle)
-              await updateLocalDocumentTitle(newSlug, pendingTitle)
+              await saveLocalDocument({
+                slug: newSlug,
+                type: documentType,
+                mode: documentType === 'json' ? currentViewMode : 'formatter',
+                content: currentJsonContent,
+                isPrivate: settings.isPrivateLink,
+                accessType: 'viewer',
+              })
+              await updateLocalDocumentTitle(
+                newSlug,
+                localTitle ||
+                  pendingTitle ||
+                  DEFAULT_DOCUMENT_TITLE[documentType]
+              )
             } catch (err) {
-              console.warn('Could not apply draft title', err)
+              console.warn('Could not update local document cache', err)
             }
           }
 
@@ -2289,7 +2273,7 @@ export default function Home({
             projectId: navProjectId(),
           })
 
-          window.history.pushState(
+          window.history.replaceState(
             { ...window.history.state, as: newUrl, url: newUrl },
             '',
             newUrl
@@ -2327,19 +2311,26 @@ export default function Home({
           }
         }
 
-        setIsShareModalOpen(true)
-        setToastState({ isOpen: true, message })
+        if (!options?.autoSave) setIsShareModalOpen(true)
+        invalidateRemoteLibrary()
+        if (!options?.autoSave) setToastState({ isOpen: true, message })
         return link
       } catch (e) {
         console.error(e)
-        triggerAlert('Share Failed', (e as Error).message, 'error')
+        triggerAlert(
+          'Save failed',
+          `${(e as Error).message} Your draft is still here. Check your connection and try Save online again.`,
+          'error'
+        )
         throw e
       } finally {
+        saveInFlightRef.current = false
         setIsAutoSaving(false)
       }
     },
     [
       documentSlug,
+      localOrigin,
       documentType,
       currentViewMode,
       currentJsonContent,
@@ -2476,16 +2467,9 @@ export default function Home({
     [getToken]
   )
 
-  const handleOpenShareModal = useCallback(
-    (open: boolean) => {
-      if (open && !isSignedIn) {
-        openAuthModal({ pendingOpenModal: true })
-        return
-      }
-      setIsShareModalOpen(open)
-    },
-    [isSignedIn, openAuthModal]
-  )
+  const handleOpenShareModal = useCallback((open: boolean) => {
+    setIsShareModalOpen(open)
+  }, [])
 
   // Automatically resume the share operation or open modal once sign-in/sign-up completes
   useEffect(() => {
@@ -2656,6 +2640,44 @@ export default function Home({
   // Debounce for Auto-Save (2 seconds)
   const debouncedContentForAutoSave = useDebounce(currentJsonContent, 2000)
 
+  // A new signed-in draft becomes an online document after its first meaningful edit.
+  // Untouched templates and invalid JSON remain local.
+  const lastAutoCreateAttemptRef = React.useRef<string | null>(null)
+  useEffect(() => {
+    if (!isSignedIn || documentSlug || isAutoSaving || !userEditedRef.current)
+      return
+    if (currentJsonContent !== debouncedContentForAutoSave) return
+    if (
+      !meaningfulContentChange(
+        lastPersistedContentRef.current,
+        debouncedContentForAutoSave,
+        documentType
+      )
+    )
+      return
+    if (lastAutoCreateAttemptRef.current === debouncedContentForAutoSave) return
+    if (documentType === 'json') {
+      try {
+        formatJsonLosslessly(debouncedContentForAutoSave)
+      } catch {
+        return
+      }
+    }
+    lastAutoCreateAttemptRef.current = debouncedContentForAutoSave
+    void executeShareDocument(
+      { accessLevel: 'viewer', isPrivateLink: false },
+      { copyToClipboard: false, autoSave: true }
+    ).catch(() => {})
+  }, [
+    isSignedIn,
+    documentSlug,
+    isAutoSaving,
+    currentJsonContent,
+    debouncedContentForAutoSave,
+    documentType,
+    executeShareDocument,
+  ])
+
   // Auto-Save Effect
   useEffect(() => {
     if (
@@ -2664,8 +2686,12 @@ export default function Home({
         documentType === 'markdown' ||
         documentType === 'html') &&
       documentSlug &&
+      !localOrigin &&
       hasEditPermission &&
       !isPasswordLocked &&
+      !isPageLoading &&
+      !isOwnerUnlockPending &&
+      !decryptionError &&
       (documentType !== 'json' || isJsonValid)
     ) {
       if (debouncedContentForAutoSave === lastPersistedContentRef.current)
@@ -2677,245 +2703,61 @@ export default function Home({
     debouncedContentForAutoSave,
     documentType,
     documentSlug,
+    localOrigin,
     hasEditPermission,
     isPasswordLocked,
+    isPageLoading,
+    isOwnerUnlockPending,
+    decryptionError,
     isJsonValid,
   ])
 
-  // Auto-Create Effect: When no slug exists and user edits default content, auto-create an encrypted document
-  const isAutoCreatingRef = React.useRef(false)
-  useEffect(() => {
-    if (
-      !documentSlug &&
-      debouncedContentForAutoSave !== lastPersistedContentRef.current &&
-      debouncedContentForAutoSave.trim() &&
-      !isAutoCreatingRef.current &&
-      (documentType !== 'json' || isJsonValid)
-    ) {
-      isAutoCreatingRef.current = true
-      const targetType = documentType
-
-      ;(async () => {
-        try {
-          const { key, keyString } = await getOrCreateDocumentKey()
-          const { ciphertext, iv } = await encryptContent(
-            debouncedContentForAutoSave,
-            key
-          )
-          encryptedPayloadRef.current = { ciphertext, iv }
-
-          let token: string | null = null
-          try {
-            token = await getToken()
-          } catch {
-            // anonymous create still works; project attach needs auth
-          }
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-          }
-          if (token) headers.Authorization = `Bearer ${token}`
-          const contentKeyWrapped = token
-            ? await buildOwnerKeyWrapped(key, getToken)
-            : null
-
-          const res = await fetch('/api/share', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              ciphertext,
-              iv,
-              mode: currentViewMode,
-              type: targetType,
-              accessType: 'editor',
-              isPrivate: false,
-              ...(contentKeyWrapped ? { contentKeyWrapped } : {}),
-            }),
-          })
-          const data = await res.json()
-          if (data.slug) {
-            setDocumentSlug(data.slug)
-            setUserAccessLevel(data.accessType || 'editor')
-            setHasEditPermission(true)
-            setIsCurrentUserOwner(true)
-            setDocumentType(data.type || targetType)
-            addOwnership(data.slug)
-            lastPersistedContentRef.current = debouncedContentForAutoSave
-            await attachPendingProject(data.slug)
-
-            const pendingTitle = takePendingDocumentTitle()
-            if (pendingTitle) {
-              try {
-                if (token) await renameFile(getToken, data.slug, pendingTitle)
-                await updateLocalDocumentTitle(data.slug, pendingTitle)
-              } catch (err) {
-                console.warn('Could not apply draft title', err)
-              }
-            }
-
-            const resolvedType = (data.type || targetType) as ShareType
-            const newUrl = buildDocumentUrl({
-              type: resolvedType,
-              slug: data.slug,
-              viewMode: currentViewMode,
-              keyString,
-              projectId: navProjectId(),
-            })
-
-            justAutoSavedSlugRef.current = data.slug
-            window.history.replaceState(
-              { ...window.history.state, as: newUrl, url: newUrl },
-              '',
-              newUrl
-            )
-
-            patchEditorTabSession(resolvedType, {
-              slug: data.slug,
-              lastPersistedContent: debouncedContentForAutoSave,
-              activeKey: activeKeyRef.current,
-              activeKeyString: keyString ?? null,
-              encryptedPayload: { ciphertext, iv },
-              userAccessLevel: data.accessType || 'editor',
-              hasEditPermission: true,
-              isCurrentUserOwner: true,
-            })
-          }
-        } catch (e) {
-          console.error('Auto-create failed', e)
-        } finally {
-          isAutoCreatingRef.current = false
-        }
-      })()
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        documentType === 'json' && currentViewMode === 'formatter'
+          ? formattedOutput
+          : currentJsonContent
+      )
+      setIsClipboardCopied(true)
+      setTimeout(() => setIsClipboardCopied(false), 2000)
+    } catch {
+      triggerAlert(
+        'Copy failed',
+        'Allow clipboard access or download a local copy.',
+        'error'
+      )
     }
-  }, [
-    debouncedContentForAutoSave,
-    documentSlug,
-    documentType,
-    isJsonValid,
-    currentViewMode,
-    getOrCreateDocumentKey,
-    getToken,
-    attachPendingProject,
-  ])
-
-  // "New file in project": create + attach as soon as auth is ready (don't wait for typing).
-  const projectBootstrapRef = React.useRef(false)
-  useEffect(() => {
-    if (projectBootstrapRef.current) return
-    if (!pendingProjectIdRef.current) return
-    if (documentSlug || urlSlug) return
-    if (!isAuthLoaded || !isSignedIn) return
-    if (isAutoCreatingRef.current) return
-    if (documentType === 'json' && !isJsonValid) return
-
-    projectBootstrapRef.current = true
-    isAutoCreatingRef.current = true
-    const targetType = documentType
-    const content = currentJsonContent
-
-    ;(async () => {
-      try {
-        const { key, keyString } = await getOrCreateDocumentKey()
-        const { ciphertext, iv } = await encryptContent(content, key)
-        encryptedPayloadRef.current = { ciphertext, iv }
-
-        const token = await getToken()
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        }
-        if (token) headers.Authorization = `Bearer ${token}`
-        const contentKeyWrapped = token
-          ? await buildOwnerKeyWrapped(key, getToken)
-          : null
-
-        const res = await fetch('/api/share', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            ciphertext,
-            iv,
-            mode: currentViewMode,
-            type: targetType,
-            accessType: 'editor',
-            isPrivate: false,
-            ...(contentKeyWrapped ? { contentKeyWrapped } : {}),
-          }),
-        })
-        const data = await res.json()
-        if (data.slug) {
-          setDocumentSlug(data.slug)
-          setUserAccessLevel(data.accessType || 'editor')
-          setHasEditPermission(true)
-          setIsCurrentUserOwner(true)
-          setDocumentType(data.type || targetType)
-          addOwnership(data.slug)
-          lastPersistedContentRef.current = content
-          await attachPendingProject(data.slug)
-
-          const pendingTitle = takePendingDocumentTitle()
-          if (pendingTitle) {
-            try {
-              await renameFile(getToken, data.slug, pendingTitle)
-              await updateLocalDocumentTitle(data.slug, pendingTitle)
-            } catch (err) {
-              console.warn('Could not apply draft title', err)
-            }
-          }
-
-          const resolvedType = (data.type || targetType) as ShareType
-          const newUrl = buildDocumentUrl({
-            type: resolvedType,
-            slug: data.slug,
-            viewMode: currentViewMode,
-            keyString,
-            projectId: navProjectId(),
-          })
-          justAutoSavedSlugRef.current = data.slug
-          window.history.replaceState(
-            { ...window.history.state, as: newUrl, url: newUrl },
-            '',
-            newUrl
-          )
-        }
-      } catch (e) {
-        console.error('Failed to bootstrap project file', e)
-        projectBootstrapRef.current = false
-      } finally {
-        isAutoCreatingRef.current = false
-      }
-    })()
-  }, [
-    documentSlug,
-    urlSlug,
-    isAuthLoaded,
-    isSignedIn,
-    documentType,
-    isJsonValid,
-    currentJsonContent,
-    currentViewMode,
-    getOrCreateDocumentKey,
-    getToken,
-    attachPendingProject,
-  ])
-
-  const handleCopy = () => {
-    // Copy the formatted output, not the input, if we are in format tab
-    if (currentViewMode === 'formatter' && formattedOutput) {
-      navigator.clipboard.writeText(formattedOutput)
-    } else {
-      navigator.clipboard.writeText(currentJsonContent)
-    }
-    setIsClipboardCopied(true)
-    setTimeout(() => setIsClipboardCopied(false), 2000)
   }
 
   const handleDownload = () => {
     try {
-      if (!currentJsonContent) return
-      const blob = new Blob([currentJsonContent], { type: 'application/json' })
+      const downloadContent =
+        documentType === 'json' && currentViewMode === 'formatter'
+          ? formattedOutput
+          : currentJsonContent
+      if (!downloadContent) return
+      const extension =
+        documentType === 'markdown'
+          ? 'md'
+          : documentType === 'html'
+            ? 'html'
+            : documentType === 'text'
+              ? 'txt'
+              : 'json'
+      const mimeType =
+        documentType === 'json'
+          ? 'application/json'
+          : documentType === 'html'
+            ? 'text/html'
+            : 'text/plain'
+      const blob = new Blob([downloadContent], { type: mimeType })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = documentSlug ? `${documentSlug}.json` : 'data.json'
+      a.download = documentSlug
+        ? `${documentSlug}.${extension}`
+        : `local-draft.${extension}`
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
@@ -2925,22 +2767,28 @@ export default function Home({
     }
   }
 
-  const formattedOutput = React.useMemo(() => {
-    if (!currentJsonContent) return ''
-    try {
-      // If we already typed valid JSON, format it
-      if (documentType === 'json' && isJsonValid) {
-        return JSON.stringify(
-          JSON.parse(currentJsonContent),
-          null,
-          Number(indentationSize)
-        )
+  const losslessFormatResult = React.useMemo(() => {
+    if (!currentJsonContent || documentType !== 'json') {
+      return {
+        formatted: currentJsonContent,
+        warnings: [] as readonly string[],
       }
-      return currentJsonContent
-    } catch {
-      return currentJsonContent
     }
-  }, [currentJsonContent, indentationSize, documentType, isJsonValid])
+    try {
+      return formatJsonLosslessly(
+        currentJsonContent,
+        indentationSize === 'minify' ? null : Number(indentationSize)
+      )
+    } catch {
+      return {
+        formatted: currentJsonContent,
+        warnings: [] as readonly string[],
+      }
+    }
+  }, [currentJsonContent, indentationSize, documentType])
+
+  const formattedOutput = losslessFormatResult.formatted
+  const representationWarnings = losslessFormatResult.warnings
 
   const formatterRemoteValue = React.useMemo(
     () => ({ code: formattedOutput, nonce: 1 }),
@@ -2996,510 +2844,561 @@ export default function Home({
         'dark:bg-zinc-950 dark:text-zinc-300 relative'
       )}
     >
-      {(isPageLoading || isOwnerUnlockPending) && !isPasswordLocked && (
-        <div className='absolute inset-0 z-100 flex items-center justify-center pointer-events-none'>
-          <JsonRockLoader className='w-14 h-14' />
-        </div>
-      )}
+      {(isPageLoading || isOwnerUnlockPending) && <FullScreenLoader />}
 
       {/* Main Content Area */}
-      <div className='flex-1 flex flex-col min-w-0'>
-        {/* Top Bar */}
-        <EditorHeader
-          documentType={documentType}
-          documentSlug={documentSlug}
-          isJsonValid={isJsonValid}
-          onOpenUploadModal={setIsUploadModalOpen}
-          onCreateNewDocument={handleCreateNewDocument}
-          isAutoSaving={isAutoSaving}
-          onOpenShareModal={handleOpenShareModal}
-          onOpenHistoryModal={openHistoryModal}
-          currentViewMode={currentViewMode}
-          previewOnlyView={isMarkdownPreviewOnlyShare}
-        />
+      {!(
+        isPageLoading ||
+        isOwnerUnlockPending ||
+        isPasswordLocked ||
+        decryptionError
+      ) && (
+        <div className='flex-1 flex flex-col min-w-0'>
+          {/* Top Bar */}
+          <EditorHeader
+            documentType={documentType}
+            documentSlug={documentSlug}
+            localOnly={Boolean(localOrigin)}
+            isJsonValid={isJsonValid}
+            onOpenUploadModal={setIsUploadModalOpen}
+            onCreateNewDocument={handleCreateNewDocument}
+            isAutoSaving={isAutoSaving}
+            onOpenShareModal={handleOpenShareModal}
+            onOpenHistoryModal={openHistoryModal}
+            currentViewMode={currentViewMode}
+            previewOnlyView={isMarkdownPreviewOnlyShare}
+          />
 
-        {/* Legacy Document Migration Notice Banner */}
-        {showMigrationBanner && (
-          <div className='bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3 shrink-0 z-20'>
-            <div className='flex items-center gap-2 min-w-0'>
-              <AlertTriangle
-                size={15}
-                className='shrink-0 text-amber-600 dark:text-amber-400'
-              />
-              <span className='truncate sm:whitespace-normal'>
-                <strong>Upgrade Notice:</strong> This document is stored in
-                legacy plaintext. When you edit and save changes, it will be
-                automatically upgraded to End-to-End Encryption. Anyone with the
-                current link will need the new link (generated upon saving) to
-                view this content.
-              </span>
+          {/* Legacy Document Migration Notice Banner */}
+          {showMigrationBanner && (
+            <div className='bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3 shrink-0 z-20'>
+              <div className='flex items-center gap-2 min-w-0'>
+                <AlertTriangle
+                  size={15}
+                  className='shrink-0 text-amber-600 dark:text-amber-400'
+                />
+                <span className='truncate sm:whitespace-normal'>
+                  <strong>Upgrade Notice:</strong> This document is stored in
+                  legacy plaintext. When you edit and save changes, it will be
+                  automatically upgraded to End-to-End Encryption. Anyone with
+                  the current link will need the new link (generated upon
+                  saving) to view this content.
+                </span>
+              </div>
+              <button
+                onClick={() => setShowMigrationBanner(false)}
+                className='p-1 hover:bg-amber-500/20 rounded transition-colors text-amber-800 dark:text-amber-300 shrink-0'
+                title='Dismiss notice'
+              >
+                <X size={14} />
+              </button>
             </div>
-            <button
-              onClick={() => setShowMigrationBanner(false)}
-              className='p-1 hover:bg-amber-500/20 rounded transition-colors text-amber-800 dark:text-amber-300 shrink-0'
-              title='Dismiss notice'
-            >
-              <X size={14} />
-            </button>
-          </div>
-        )}
+          )}
 
-        {/* Split View */}
-        <main className='flex-1 flex flex-col lg:flex-row overflow-hidden relative'>
-          {/* Editor Pane (Left/Top) — unmount when collapsed (display:none crashes Monaco) */}
-          {!(documentType === 'json' && isLeftEditorCollapsed) && (
+          {/* Split View */}
+          <main
+            onBeforeInputCapture={() => {
+              userEditedRef.current = true
+            }}
+            onPasteCapture={() => {
+              userEditedRef.current = true
+            }}
+            onKeyDownCapture={(event) => {
+              if (
+                event.key.length === 1 ||
+                ['Backspace', 'Delete', 'Enter'].includes(event.key)
+              )
+                userEditedRef.current = true
+            }}
+            className='flex-1 flex flex-col lg:flex-row overflow-hidden relative'
+          >
+            {/* Editor Pane (Left/Top) — unmount when collapsed (display:none crashes Monaco) */}
+            {!(documentType === 'json' && isLeftEditorCollapsed) && (
+              <div
+                style={
+                  {
+                    '--left-panel-width': `${editorPanelWidthPercentage}%`,
+                  } as React.CSSProperties
+                }
+                className={cn(
+                  'border-b lg:border-b-0 lg:border-r border-zinc-200 flex flex-col bg-white h-full min-h-0',
+                  'dark:border-zinc-900 dark:bg-[#09090b]',
+                  documentType !== 'json'
+                    ? 'w-full'
+                    : 'w-full lg:w-(--left-panel-width) lg:min-w-75',
+                  mobileTab === 'editor' ? 'flex' : 'hidden lg:flex'
+                )}
+              >
+                {documentType === 'text' ? (
+                  <div className='flex-1 h-full relative'>
+                    <RichTextEditor
+                      content={currentJsonContent}
+                      onChange={onJsonContentChange}
+                      readOnly={!hasEditPermission}
+                      remoteContent={syncedRemoteContent?.code}
+                      forceLightMode={false}
+                      isCurrentUserOwner={isCurrentUserOwner}
+                      slug={documentSlug}
+                    />
+                  </div>
+                ) : documentType === 'markdown' ? (
+                  <div className='flex-1 h-full relative'>
+                    <MarkdownEditor
+                      content={currentJsonContent}
+                      onChange={onJsonContentChange}
+                      readOnly={
+                        !hasEditPermission || isMarkdownPreviewOnlyShare
+                      }
+                      onFileDrop={processSelectedFile}
+                      slug={documentSlug}
+                      sharePreviewOnly={isMarkdownPreviewOnlyShare}
+                    />
+                  </div>
+                ) : documentType === 'html' ? (
+                  <div className='flex-1 min-h-0 h-full relative overflow-hidden'>
+                    <HtmlEditor
+                      content={currentJsonContent}
+                      onChange={onJsonContentChange}
+                      readOnly={!hasEditPermission}
+                      slug={documentSlug}
+                    />
+                  </div>
+                ) : (
+                  <div className='flex-1 relative flex flex-col h-full'>
+                    <div className='flex-1 relative min-h-0'>
+                      <JsonEditor
+                        defaultValue={currentJsonContent} // Initial Load Only
+                        remoteValue={syncedRemoteContent} // Updates Only
+                        onChange={onJsonContentChange}
+                        onReady={() => setIsEditorReady(true)}
+                        onValidate={handleEditorValidation}
+                        readOnly={!hasEditPermission}
+                        onFileDrop={processSelectedFile}
+                        slug={documentSlug}
+                        showSidebarToggle
+                        isSidebarCollapsed={isLeftEditorCollapsed}
+                        onToggleSidebar={() => setIsLeftEditorCollapsed(true)}
+                        options={JSON_EDITOR_INPUT_OPTIONS}
+                      />
+
+                      {/* Error / Warning Alert Overlay */}
+                      {effectiveValidationError &&
+                        (!isDocValid ||
+                          effectiveValidationError.severity === 'warning') && (
+                          <div className='absolute bottom-4 left-4 right-4 lg:bottom-6 lg:left-8 lg:right-8 z-30 animate-in fade-in slide-in-from-bottom-2'>
+                            <div
+                              className={cn(
+                                'bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md p-3 lg:p-4 rounded-xl shadow-xl flex items-start gap-3 lg:gap-4 ring-1 ring-black/5 dark:ring-white/5 border',
+                                effectiveValidationError.severity === 'warning'
+                                  ? 'border-amber-400 dark:border-amber-600/50'
+                                  : 'border-red-200 dark:border-red-900/50'
+                              )}
+                            >
+                              <div
+                                className={cn(
+                                  'p-1.5 lg:p-2 rounded-lg shrink-0 shadow-sm border',
+                                  effectiveValidationError.severity ===
+                                    'warning'
+                                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/30 text-amber-600 dark:text-amber-500'
+                                    : 'bg-red-50 dark:bg-red-950/30 border-red-100 dark:border-red-900/30 text-red-600 dark:text-red-500'
+                                )}
+                              >
+                                <AlertCircle className='w-4 h-4 lg:w-5 lg:h-5' />
+                              </div>
+                              <div className='flex-1 min-w-0'>
+                                <div className='flex items-center justify-between gap-2 lg:gap-4'>
+                                  <h4
+                                    className={cn(
+                                      'text-xs lg:text-sm font-bold flex items-center gap-2',
+                                      effectiveValidationError.severity ===
+                                        'warning'
+                                        ? 'text-amber-800 dark:text-amber-400'
+                                        : 'text-zinc-900 dark:text-zinc-100'
+                                    )}
+                                  >
+                                    {effectiveValidationError.severity ===
+                                    'warning'
+                                      ? 'Warning'
+                                      : 'Invalid JSON'}
+                                  </h4>
+                                  {effectiveValidationError.line && (
+                                    <span
+                                      className={cn(
+                                        'text-[10px] font-mono font-bold px-1.5 lg:px-2 py-0.5 rounded-full whitespace-nowrap shadow-sm border',
+                                        effectiveValidationError.severity ===
+                                          'warning'
+                                          ? 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-900/50'
+                                          : 'text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900/50'
+                                      )}
+                                    >
+                                      Line {effectiveValidationError.line}
+                                    </span>
+                                  )}
+                                </div>
+                                <p
+                                  className={cn(
+                                    'text-[11px] lg:text-xs mt-1 lg:mt-1.5 font-mono wrap-break-word leading-relaxed border-l-2 pl-2 lg:pl-3',
+                                    effectiveValidationError.severity ===
+                                      'warning'
+                                      ? 'text-amber-700 dark:text-amber-400/80 border-amber-300 dark:border-amber-700/50'
+                                      : 'text-zinc-600 dark:text-zinc-400 border-red-200 dark:border-red-900/50'
+                                  )}
+                                >
+                                  {effectiveValidationError.message}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                      {/* Go to View Button (Mobile Only) */}
+                      <div className='lg:hidden absolute top-11 right-2 z-20'>
+                        <button
+                          onClick={() => setMobileTab('viewer')}
+                          className='flex items-center gap-2 px-3 py-1.5 bg-emerald-600 text-white rounded-full shadow-lg shadow-emerald-900/20 font-medium text-xs hover:bg-emerald-500 transition-transform active:scale-95 backdrop-blur-sm opacity-90 hover:opacity-100'
+                        >
+                          Go to View
+                          <ArrowRight size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Resizer Handle */}
+            {documentType === 'json' && !isLeftEditorCollapsed && (
+              <div
+                className={`hidden lg:flex w-1 bg-transparent cursor-col-resize z-40 items-center justify-center transition-colors`}
+                onMouseDown={startResizing}
+              >
+                {/* Optional Grip Icon or dots */}
+              </div>
+            )}
+
+            {/* View Pane (Right/Bottom) — only for JSON type; stays visible when left collapses */}
             <div
               style={
                 {
-                  '--left-panel-width': `${editorPanelWidthPercentage}%`,
+                  '--right-panel-width': `${100 - editorPanelWidthPercentage}%`,
                 } as React.CSSProperties
               }
               className={cn(
-                'border-b lg:border-b-0 lg:border-r border-zinc-200 flex flex-col bg-white h-full min-h-0',
-                'dark:border-zinc-900 dark:bg-[#09090b]',
+                'bg-gray-50 dark:bg-[#050505] relative overflow-hidden h-full',
                 documentType !== 'json'
-                  ? 'w-full'
-                  : 'w-full lg:w-(--left-panel-width) lg:min-w-75',
-                mobileTab === 'editor' ? 'flex' : 'hidden lg:flex'
+                  ? 'hidden'
+                  : cn(
+                      isLeftEditorCollapsed
+                        ? 'w-full'
+                        : 'w-full lg:w-(--right-panel-width)',
+                      // Mobile tab switching
+                      mobileTab === 'viewer'
+                        ? 'flex flex-col'
+                        : 'hidden lg:flex lg:flex-col'
+                    )
               )}
             >
-              {documentType === 'text' ? (
-                <div className='flex-1 h-full relative'>
-                  <RichTextEditor
-                    content={currentJsonContent}
-                    onChange={onJsonContentChange}
-                    readOnly={!hasEditPermission}
-                    remoteContent={syncedRemoteContent?.code}
-                    forceLightMode={false}
-                    isCurrentUserOwner={isCurrentUserOwner}
-                    slug={documentSlug}
-                  />
-                </div>
-              ) : documentType === 'markdown' ? (
-                <div className='flex-1 h-full relative'>
-                  <MarkdownEditor
-                    content={currentJsonContent}
-                    onChange={onJsonContentChange}
-                    readOnly={!hasEditPermission || isMarkdownPreviewOnlyShare}
-                    onFileDrop={processSelectedFile}
-                    slug={documentSlug}
-                    sharePreviewOnly={isMarkdownPreviewOnlyShare}
-                  />
-                </div>
-              ) : documentType === 'html' ? (
-                <div className='flex-1 min-h-0 h-full relative overflow-hidden'>
-                  <HtmlEditor
-                    content={currentJsonContent}
-                    onChange={onJsonContentChange}
-                    readOnly={!hasEditPermission}
-                    slug={documentSlug}
-                  />
-                </div>
-              ) : (
-                <div className='flex-1 relative flex flex-col h-full'>
-                  <div className='flex-1 relative min-h-0'>
-                    <JsonEditor
-                      defaultValue={currentJsonContent} // Initial Load Only
-                      remoteValue={syncedRemoteContent} // Updates Only
-                      onChange={onJsonContentChange}
-                      onReady={() => setIsEditorReady(true)}
-                      onValidate={handleEditorValidation}
-                      readOnly={!hasEditPermission}
-                      onFileDrop={processSelectedFile}
-                      slug={documentSlug}
-                      showSidebarToggle
-                      isSidebarCollapsed={isLeftEditorCollapsed}
-                      onToggleSidebar={() => setIsLeftEditorCollapsed(true)}
-                      options={JSON_EDITOR_INPUT_OPTIONS}
-                    />
-
-                    {/* Error / Warning Alert Overlay */}
-                    {effectiveValidationError &&
-                      (!isDocValid ||
-                        effectiveValidationError.severity === 'warning') && (
-                        <div className='absolute bottom-4 left-4 right-4 lg:bottom-6 lg:left-8 lg:right-8 z-30 animate-in fade-in slide-in-from-bottom-2'>
-                          <div
-                            className={cn(
-                              'bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md p-3 lg:p-4 rounded-xl shadow-xl flex items-start gap-3 lg:gap-4 ring-1 ring-black/5 dark:ring-white/5 border',
-                              effectiveValidationError.severity === 'warning'
-                                ? 'border-amber-400 dark:border-amber-600/50'
-                                : 'border-red-200 dark:border-red-900/50'
-                            )}
-                          >
-                            <div
-                              className={cn(
-                                'p-1.5 lg:p-2 rounded-lg shrink-0 shadow-sm border',
-                                effectiveValidationError.severity === 'warning'
-                                  ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/30 text-amber-600 dark:text-amber-500'
-                                  : 'bg-red-50 dark:bg-red-950/30 border-red-100 dark:border-red-900/30 text-red-600 dark:text-red-500'
-                              )}
-                            >
-                              <AlertCircle className='w-4 h-4 lg:w-5 lg:h-5' />
-                            </div>
-                            <div className='flex-1 min-w-0'>
-                              <div className='flex items-center justify-between gap-2 lg:gap-4'>
-                                <h4
-                                  className={cn(
-                                    'text-xs lg:text-sm font-bold flex items-center gap-2',
-                                    effectiveValidationError.severity ===
-                                      'warning'
-                                      ? 'text-amber-800 dark:text-amber-400'
-                                      : 'text-zinc-900 dark:text-zinc-100'
-                                  )}
-                                >
-                                  {effectiveValidationError.severity ===
-                                  'warning'
-                                    ? 'Warning'
-                                    : 'Invalid JSON'}
-                                </h4>
-                                {effectiveValidationError.line && (
-                                  <span
-                                    className={cn(
-                                      'text-[10px] font-mono font-bold px-1.5 lg:px-2 py-0.5 rounded-full whitespace-nowrap shadow-sm border',
-                                      effectiveValidationError.severity ===
-                                        'warning'
-                                        ? 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-900/50'
-                                        : 'text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900/50'
-                                    )}
-                                  >
-                                    Line {effectiveValidationError.line}
-                                  </span>
-                                )}
-                              </div>
-                              <p
-                                className={cn(
-                                  'text-[11px] lg:text-xs mt-1 lg:mt-1.5 font-mono wrap-break-word leading-relaxed border-l-2 pl-2 lg:pl-3',
-                                  effectiveValidationError.severity ===
-                                    'warning'
-                                    ? 'text-amber-700 dark:text-amber-400/80 border-amber-300 dark:border-amber-700/50'
-                                    : 'text-zinc-600 dark:text-zinc-400 border-red-200 dark:border-red-900/50'
-                                )}
-                              >
-                                {effectiveValidationError.message}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                    {/* Go to View Button (Mobile Only) */}
-                    <div className='lg:hidden absolute top-11 right-2 z-20'>
-                      <button
-                        onClick={() => setMobileTab('viewer')}
-                        className='flex items-center gap-2 px-3 py-1.5 bg-emerald-600 text-white rounded-full shadow-lg shadow-emerald-900/20 font-medium text-xs hover:bg-emerald-500 transition-transform active:scale-95 backdrop-blur-sm opacity-90 hover:opacity-100'
-                      >
-                        Go to View
-                        <ArrowRight size={14} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Resizer Handle */}
-          {documentType === 'json' && !isLeftEditorCollapsed && (
-            <div
-              className={`hidden lg:flex w-1 bg-transparent cursor-col-resize z-40 items-center justify-center transition-colors`}
-              onMouseDown={startResizing}
-            >
-              {/* Optional Grip Icon or dots */}
-            </div>
-          )}
-
-          {/* View Pane (Right/Bottom) — only for JSON type; stays visible when left collapses */}
-          <div
-            style={
-              {
-                '--right-panel-width': `${100 - editorPanelWidthPercentage}%`,
-              } as React.CSSProperties
-            }
-            className={cn(
-              'bg-gray-50 dark:bg-[#050505] relative overflow-hidden h-full',
-              documentType !== 'json'
-                ? 'hidden'
-                : cn(
-                    isLeftEditorCollapsed
-                      ? 'w-full'
-                      : 'w-full lg:w-(--right-panel-width)',
-                    // Mobile tab switching
-                    mobileTab === 'viewer'
-                      ? 'flex flex-col'
-                      : 'hidden lg:flex lg:flex-col'
-                  )
-            )}
-          >
-            {/* Unified left icon rail — expand + view modes, centered on one axis */}
-            <div className='absolute top-3 left-3 z-50 flex w-9 flex-col items-center gap-3'>
-              {isLeftEditorCollapsed && (
-                <button
-                  type='button'
-                  onClick={() => setIsLeftEditorCollapsed(false)}
-                  title='Expand JSON editor'
-                  aria-label='Expand JSON editor'
-                  className='hidden lg:inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-white text-emerald-600 shadow-lg backdrop-blur-sm hover:bg-emerald-50 hover:border-emerald-300 transition-colors dark:border-zinc-800 dark:bg-zinc-900 dark:text-emerald-400 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700'
-                >
-                  <PanelLeftOpen size={16} />
-                </button>
-              )}
-
-              {/* Formatter View Button */}
-              <div className='relative group flex h-9 w-9 shrink-0 items-center justify-center'>
-                <button
-                  onClick={() => {
-                    setCurrentViewMode('formatter')
-                    const newUrl = new URL(window.location.href)
-                    newUrl.searchParams.set('view', 'formatter')
-                    window.history.pushState(
-                      {
-                        ...window.history.state,
-                        as: newUrl.toString(),
-                        url: newUrl.toString(),
-                      },
-                      '',
-                      newUrl.toString()
-                    )
-                  }}
-                  className={cn(
-                    'inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg border backdrop-blur-sm transition-all duration-200',
-                    currentViewMode === 'formatter'
-                      ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-900/20'
-                      : 'bg-white/80 dark:bg-zinc-900/80 border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
-                  )}
-                >
-                  <Code2 size={16} />
-                </button>
-                <div className='absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2 py-1 bg-zinc-900 dark:bg-zinc-800 text-white dark:text-zinc-200 text-xs font-medium rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-xl border border-zinc-800 dark:border-zinc-700'>
-                  JSON Formatter
-                </div>
-              </div>
-
-              {/* Graph View Button */}
-              <div className='relative group flex h-9 w-9 shrink-0 items-center justify-center'>
-                <button
-                  onClick={() => {
-                    setCurrentViewMode('visualize')
-                    const newUrl = new URL(window.location.href)
-                    newUrl.searchParams.set('view', 'visualize')
-                    window.history.pushState(
-                      {
-                        ...window.history.state,
-                        as: newUrl.toString(),
-                        url: newUrl.toString(),
-                      },
-                      '',
-                      newUrl.toString()
-                    )
-                  }}
-                  className={cn(
-                    'inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg border backdrop-blur-sm transition-all duration-200',
-                    currentViewMode === 'visualize'
-                      ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-900/20'
-                      : 'bg-white/80 dark:bg-zinc-900/80 border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
-                  )}
-                >
-                  <GitGraph size={16} />
-                </button>
-                <div className='absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2 py-1 bg-zinc-900 dark:bg-zinc-800 text-white dark:text-zinc-200 text-xs font-medium rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-xl border border-zinc-800 dark:border-zinc-700'>
-                  Graph View
-                </div>
-              </div>
-
-              {/* Tree View Button */}
-              <div className='relative group flex h-9 w-9 shrink-0 items-center justify-center'>
-                <button
-                  onClick={() => {
-                    setCurrentViewMode('tree')
-                    const newUrl = new URL(window.location.href)
-                    newUrl.searchParams.set('view', 'tree')
-                    window.history.pushState(
-                      {
-                        ...window.history.state,
-                        as: newUrl.toString(),
-                        url: newUrl.toString(),
-                      },
-                      '',
-                      newUrl.toString()
-                    )
-                  }}
-                  className={cn(
-                    'inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg border backdrop-blur-sm transition-all duration-200',
-                    currentViewMode === 'tree'
-                      ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-900/20'
-                      : 'bg-white/80 dark:bg-zinc-900/80 border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
-                  )}
-                >
-                  <LayoutTemplate size={16} />
-                </button>
-                <div className='absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2 py-1 bg-zinc-900 dark:bg-zinc-800 text-white dark:text-zinc-200 text-xs font-medium rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-xl border border-zinc-800 dark:border-zinc-700'>
-                  Tree Explorer
-                </div>
-              </div>
-            </div>
-
-            {/* Back to Editor Button (Mobile Only) */}
-            <div className='lg:hidden absolute top-2 right-10 z-70'>
-              <button
-                onClick={() => setMobileTab('editor')}
-                className='flex items-center gap-2 px-3 py-1.5 bg-zinc-800 dark:bg-zinc-700 text-white rounded-full shadow-lg font-medium text-xs hover:bg-zinc-700 dark:hover:bg-zinc-600 transition-transform active:scale-95 backdrop-blur-sm opacity-90 hover:opacity-100'
+              {/* Unified left icon rail — expand + view modes, centered on one axis */}
+              <div
+                className='absolute top-3 left-3 z-50 flex w-9 flex-col items-center gap-3'
+                role='group'
+                aria-label='JSON view'
               >
-                <Code2 size={14} />
-                Back to Editor
-              </button>
-            </div>
-            {/* Output Panel: only render after editor mounted and (if graph mode) layout is computed */}
-            {isEditorReady &&
-              (isJsonValid && workerState.status !== 'ready' ? (
-                <div className='h-full w-full flex flex-col items-center justify-center pl-16 animate-in fade-in zoom-in-95 duration-200'>
-                  <div className='mb-4 p-4 rounded-full bg-zinc-200 dark:bg-zinc-800/50'>
-                    <Code2 size={48} className='opacity-50 text-zinc-400' />
-                  </div>
-                  <h3 className='text-lg font-semibold text-zinc-700 dark:text-zinc-200'>
-                    Empty JSON
-                  </h3>
-                  <p className='max-w-xs text-center text-sm text-zinc-500'>
-                    Please enter valid JSON data in the editor to visualize it.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div
+                {isLeftEditorCollapsed && (
+                  <button
+                    type='button'
+                    onClick={() => setIsLeftEditorCollapsed(false)}
+                    title='Expand JSON editor'
+                    aria-label='Expand JSON editor'
+                    className='hidden lg:inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-white text-emerald-600 shadow-lg backdrop-blur-sm hover:bg-emerald-50 hover:border-emerald-300 transition-colors dark:border-zinc-800 dark:bg-zinc-900 dark:text-emerald-400 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700'
+                  >
+                    <PanelLeftOpen size={16} />
+                  </button>
+                )}
+
+                {/* Formatter View Button */}
+                <div className='relative group flex h-9 w-9 shrink-0 items-center justify-center'>
+                  <button
+                    type='button'
+                    aria-label='Formatter view'
+                    aria-pressed={currentViewMode === 'formatter'}
+                    onClick={() => {
+                      setCurrentViewMode('formatter')
+                      const newUrl = new URL(window.location.href)
+                      newUrl.searchParams.set('view', 'formatter')
+                      window.history.pushState(
+                        {
+                          ...window.history.state,
+                          as: newUrl.toString(),
+                          url: newUrl.toString(),
+                        },
+                        '',
+                        newUrl.toString()
+                      )
+                    }}
                     className={cn(
-                      'h-full w-full relative',
-                      currentViewMode !== 'visualize' && 'hidden'
+                      'inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg border backdrop-blur-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2',
+                      currentViewMode === 'formatter'
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-900/20'
+                        : 'bg-white/80 dark:bg-zinc-900/80 border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
                     )}
                   >
-                    {isGraphTooLarge ? (
-                      <div className='h-full w-full flex flex-col items-center justify-center animate-in fade-in duration-200'>
-                        <div className='mb-4 p-4 rounded-full bg-orange-100 dark:bg-orange-900/30'>
-                          <LayoutTemplate
-                            size={48}
-                            className='text-orange-500 dark:text-orange-400'
-                          />
+                    <Code2 size={16} />
+                  </button>
+                  <div className='absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2 py-1 bg-zinc-900 dark:bg-zinc-800 text-white dark:text-zinc-200 text-xs font-medium rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-xl border border-zinc-800 dark:border-zinc-700'>
+                    JSON Formatter
+                  </div>
+                </div>
+
+                {/* Graph View Button */}
+                <div className='relative group flex h-9 w-9 shrink-0 items-center justify-center'>
+                  <button
+                    type='button'
+                    aria-label='Graph view'
+                    aria-pressed={currentViewMode === 'visualize'}
+                    onClick={() => {
+                      setCurrentViewMode('visualize')
+                      const newUrl = new URL(window.location.href)
+                      newUrl.searchParams.set('view', 'visualize')
+                      window.history.pushState(
+                        {
+                          ...window.history.state,
+                          as: newUrl.toString(),
+                          url: newUrl.toString(),
+                        },
+                        '',
+                        newUrl.toString()
+                      )
+                    }}
+                    className={cn(
+                      'inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg border backdrop-blur-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2',
+                      currentViewMode === 'visualize'
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-900/20'
+                        : 'bg-white/80 dark:bg-zinc-900/80 border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    )}
+                  >
+                    <GitGraph size={16} />
+                  </button>
+                  <div className='absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2 py-1 bg-zinc-900 dark:bg-zinc-800 text-white dark:text-zinc-200 text-xs font-medium rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-xl border border-zinc-800 dark:border-zinc-700'>
+                    Graph View
+                  </div>
+                </div>
+
+                {/* Tree View Button */}
+                <div className='relative group flex h-9 w-9 shrink-0 items-center justify-center'>
+                  <button
+                    type='button'
+                    aria-label='Tree view'
+                    aria-pressed={currentViewMode === 'tree'}
+                    onClick={() => {
+                      setCurrentViewMode('tree')
+                      const newUrl = new URL(window.location.href)
+                      newUrl.searchParams.set('view', 'tree')
+                      window.history.pushState(
+                        {
+                          ...window.history.state,
+                          as: newUrl.toString(),
+                          url: newUrl.toString(),
+                        },
+                        '',
+                        newUrl.toString()
+                      )
+                    }}
+                    className={cn(
+                      'inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg border backdrop-blur-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2',
+                      currentViewMode === 'tree'
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-900/20'
+                        : 'bg-white/80 dark:bg-zinc-900/80 border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    )}
+                  >
+                    <LayoutTemplate size={16} />
+                  </button>
+                  <div className='absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2 py-1 bg-zinc-900 dark:bg-zinc-800 text-white dark:text-zinc-200 text-xs font-medium rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-xl border border-zinc-800 dark:border-zinc-700'>
+                    Tree Explorer
+                  </div>
+                </div>
+              </div>
+
+              {currentViewMode !== 'formatter' &&
+                representationWarnings.length > 0 && (
+                  <div
+                    role='status'
+                    className='absolute top-3 right-12 z-40 max-w-lg rounded-lg border border-amber-300 bg-amber-50/95 px-3 py-2 text-xs text-amber-900 shadow-lg backdrop-blur-sm dark:border-amber-800 dark:bg-amber-950/95 dark:text-amber-100'
+                  >
+                    {representationWarnings.join(' ')}
+                  </div>
+                )}
+
+              {/* Back to Editor Button (Mobile Only) */}
+              <div className='lg:hidden absolute top-2 right-10 z-70'>
+                <button
+                  onClick={() => setMobileTab('editor')}
+                  className='flex items-center gap-2 px-3 py-1.5 bg-zinc-800 dark:bg-zinc-700 text-white rounded-full shadow-lg font-medium text-xs hover:bg-zinc-700 dark:hover:bg-zinc-600 transition-transform active:scale-95 backdrop-blur-sm opacity-90 hover:opacity-100'
+                >
+                  <Code2 size={14} />
+                  Back to Editor
+                </button>
+              </div>
+              {/* Output Panel: only render after editor mounted and (if graph mode) layout is computed */}
+              {isEditorReady &&
+                (isJsonValid && workerState.status !== 'ready' ? (
+                  <div className='h-full w-full flex flex-col items-center justify-center pl-16 animate-in fade-in zoom-in-95 duration-200'>
+                    <div className='mb-4 p-4 rounded-full bg-zinc-200 dark:bg-zinc-800/50'>
+                      <Code2 size={48} className='opacity-50 text-zinc-400' />
+                    </div>
+                    <h3 className='text-lg font-semibold text-zinc-700 dark:text-zinc-200'>
+                      Empty JSON
+                    </h3>
+                    <p className='max-w-xs text-center text-sm text-zinc-500'>
+                      Please enter valid JSON data in the editor to visualize
+                      it.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      className={cn(
+                        'h-full w-full relative',
+                        currentViewMode !== 'visualize' && 'hidden'
+                      )}
+                    >
+                      {isGraphTooLarge ? (
+                        <div className='h-full w-full flex flex-col items-center justify-center animate-in fade-in duration-200'>
+                          <div className='mb-4 p-4 rounded-full bg-orange-100 dark:bg-orange-900/30'>
+                            <LayoutTemplate
+                              size={48}
+                              className='text-orange-500 dark:text-orange-400'
+                            />
+                          </div>
+                          <h3 className='text-lg font-semibold text-zinc-700 dark:text-zinc-200'>
+                            Graph Too Large
+                          </h3>
+                          <p className='max-w-md text-center text-sm text-zinc-500 mt-2'>
+                            This JSON data contains over 1000 nodes, which may
+                            cause performance issues in the Graph View.
+                            <br />
+                            <br />
+                            Please use the <strong>
+                              Tree Explorer
+                            </strong> or <strong>JSON Formatter</strong> to view
+                            this data.
+                          </p>
                         </div>
-                        <h3 className='text-lg font-semibold text-zinc-700 dark:text-zinc-200'>
-                          Graph Too Large
-                        </h3>
-                        <p className='max-w-md text-center text-sm text-zinc-500 mt-2'>
-                          This JSON data contains over 1000 nodes, which may
-                          cause performance issues in the Graph View.
-                          <br />
-                          <br />
-                          Please use the <strong>Tree Explorer</strong> or{' '}
-                          <strong>JSON Formatter</strong> to view this data.
-                        </p>
-                      </div>
-                    ) : (
-                      <>
-                        {/* GraphView is ALWAYS mounted — never unmounted on JSON change.
+                      ) : (
+                        <>
+                          {/* GraphView is ALWAYS mounted — never unmounted on JSON change.
                             This preserves React Flow's internal zoom/viewport state and
                             our hasFitOnce ref. Loading state is shown as an overlay instead. */}
-                        <GraphView nodes={graphNodes} edges={graphEdges} />
+                          <GraphView nodes={graphNodes} edges={graphEdges} />
 
-                        {/* Loading overlay — shown while ELK is computing new layout */}
-                        {isLayoutCalculating && (
-                          <div className='absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm'>
-                            <div className='w-5 h-5 border-2 border-zinc-300 border-t-zinc-600 dark:border-zinc-700 dark:border-t-zinc-300 rounded-full animate-spin' />
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  <div
-                    className={cn(
-                      'h-full w-full overflow-hidden pl-16',
-                      currentViewMode !== 'tree' && 'hidden'
-                    )}
-                  >
-                    {currentViewMode === 'tree' && parsedJsonData !== null && (
-                      <TreeExplorer data={parsedJsonData} />
-                    )}
-                  </div>
-
-                  <div
-                    className={cn(
-                      'h-full w-full flex flex-col',
-                      currentViewMode !== 'formatter' && 'hidden'
-                    )}
-                  >
-                    <div className='flex items-center justify-between pl-4 pr-4 py-1 bg-linear-to-b from-gray-50 to-gray-100 dark:from-zinc-800 dark:to-zinc-900 border-b border-zinc-300 dark:border-zinc-700 h-11 shrink-0 ml-16'>
-                      <div className='flex items-center gap-2'>
-                        <span className='text-sm font-semibold text-zinc-500 dark:text-zinc-400 whitespace-nowrap'>
-                          JSON Formatter
-                        </span>
-                        <select
-                          value={indentationSize}
-                          onChange={(e) => setIndentationSize(e.target.value)}
-                          className='bg-zinc-100 dark:bg-zinc-800 border-none text-zinc-900 dark:text-zinc-300 text-xs rounded px-2 py-1 focus:ring-1 focus:ring-emerald-500/50 outline-none cursor-pointer'
-                        >
-                          <option value='2'>2 Tabs</option>
-                          <option value='3'>3 Tabs</option>
-                          <option value='4'>4 Tabs</option>
-                          <option value='minify'>Minify</option>
-                        </select>
-                      </div>
-                      <div className='flex items-center gap-0.5'>
-                        <button
-                          type='button'
-                          onClick={() =>
-                            writeWordWrapPreference(!wordWrapEnabled)
-                          }
-                          aria-pressed={wordWrapEnabled}
-                          title={
-                            wordWrapEnabled
-                              ? 'Disable line wrap'
-                              : 'Enable line wrap'
-                          }
-                          aria-label={
-                            wordWrapEnabled
-                              ? 'Disable line wrap'
-                              : 'Enable line wrap'
-                          }
-                          className={cn(
-                            'inline-flex items-center justify-center h-7 w-7 rounded-md transition-colors cursor-pointer',
-                            wordWrapEnabled
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400'
-                              : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
+                          {/* Loading overlay — shown while ELK is computing new layout */}
+                          {isLayoutCalculating && (
+                            <div className='absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm'>
+                              <div className='w-5 h-5 border-2 border-zinc-300 border-t-zinc-600 dark:border-zinc-700 dark:border-t-zinc-300 rounded-full animate-spin' />
+                            </div>
                           )}
-                        >
-                          <WrapText size={14} />
-                        </button>
-                        <button
-                          onClick={handleCopy}
-                          className='p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors group relative cursor-pointer'
-                        >
-                          {isClipboardCopied ? (
-                            <Check size={14} className='text-emerald-500' />
-                          ) : (
-                            <Copy
-                              size={14}
-                              className='text-zinc-500 group-hover:text-zinc-900 dark:group-hover:text-zinc-200'
-                            />
-                          )}
-                          <span className='absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2 py-1 bg-zinc-800 text-zinc-300 text-[10px] rounded opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity'>
-                            Copy Output
+                        </>
+                      )}
+                    </div>
+
+                    <div
+                      className={cn(
+                        'h-full w-full overflow-hidden pl-16',
+                        currentViewMode !== 'tree' && 'hidden'
+                      )}
+                    >
+                      {currentViewMode === 'tree' && isJsonValid && (
+                        <TreeExplorer data={parsedJsonData} />
+                      )}
+                    </div>
+
+                    <div
+                      className={cn(
+                        'h-full w-full flex flex-col',
+                        currentViewMode !== 'formatter' && 'hidden'
+                      )}
+                    >
+                      <div className='flex items-center justify-between pl-4 pr-4 py-1 bg-linear-to-b from-gray-50 to-gray-100 dark:from-zinc-800 dark:to-zinc-900 border-b border-zinc-300 dark:border-zinc-700 h-11 shrink-0 ml-16'>
+                        <div className='flex items-center gap-2'>
+                          <span className='text-sm font-semibold text-zinc-500 dark:text-zinc-400 whitespace-nowrap'>
+                            JSON Formatter
                           </span>
-                        </button>
+                          <select
+                            value={indentationSize}
+                            onChange={(e) => setIndentationSize(e.target.value)}
+                            className='bg-zinc-100 dark:bg-zinc-800 border-none text-zinc-900 dark:text-zinc-300 text-xs rounded px-2 py-1 focus:ring-1 focus:ring-emerald-500/50 outline-none cursor-pointer'
+                          >
+                            <option value='2'>2 spaces</option>
+                            <option value='3'>3 spaces</option>
+                            <option value='4'>4 spaces</option>
+                            <option value='minify'>Minify</option>
+                          </select>
+                        </div>
+                        <div className='flex items-center gap-0.5'>
+                          <button
+                            type='button'
+                            onClick={() =>
+                              writeWordWrapPreference(!wordWrapEnabled)
+                            }
+                            aria-pressed={wordWrapEnabled}
+                            title={
+                              wordWrapEnabled
+                                ? 'Disable line wrap'
+                                : 'Enable line wrap'
+                            }
+                            aria-label={
+                              wordWrapEnabled
+                                ? 'Disable line wrap'
+                                : 'Enable line wrap'
+                            }
+                            className={cn(
+                              'inline-flex items-center justify-center h-7 w-7 rounded-md transition-colors cursor-pointer',
+                              wordWrapEnabled
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400'
+                                : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200'
+                            )}
+                          >
+                            <WrapText size={14} />
+                          </button>
+                          <button
+                            type='button'
+                            onClick={handleCopy}
+                            aria-label='Copy formatted output'
+                            title='Copy Output'
+                            className='p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors group relative cursor-pointer'
+                          >
+                            {isClipboardCopied ? (
+                              <Check size={14} className='text-emerald-500' />
+                            ) : (
+                              <Copy
+                                size={14}
+                                className='text-zinc-500 group-hover:text-zinc-900 dark:group-hover:text-zinc-200'
+                              />
+                            )}
+                            <span className='absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2 py-1 bg-zinc-800 text-zinc-300 text-[10px] rounded opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity'>
+                              Copy Output
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className='flex-1 ml-16'>
+                        <JsonEditor
+                          defaultValue={formattedOutput}
+                          remoteValue={formatterRemoteValue}
+                          onChange={() => {}}
+                          readOnly={true}
+                          showWrapToggle={false}
+                          className='rounded-none border-0 shadow-none'
+                        />
                       </div>
                     </div>
-                    <div className='flex-1 ml-16'>
-                      <JsonEditor
-                        defaultValue={formattedOutput}
-                        remoteValue={formatterRemoteValue}
-                        onChange={() => {}}
-                        readOnly={true}
-                        showWrapToggle={false}
-                        className='rounded-none border-0 shadow-none'
-                      />
-                    </div>
-                  </div>
-                </>
-              ))}
-          </div>
-        </main>
-      </div>
+                  </>
+                ))}
+            </div>
+          </main>
+        </div>
+      )}
       <ModalAlert
         isOpen={alertState.isOpen}
         onClose={dismissAlert}
@@ -3603,7 +3502,9 @@ export default function Home({
                 <Lock size={20} />
               </div>
               <h2 className='text-lg font-semibold text-zinc-900 dark:text-zinc-100'>
-                Decryption Failed
+                {decryptionError.startsWith('Could not load')
+                  ? 'Unable to open document'
+                  : 'Decryption Failed'}
               </h2>
               <p className='text-sm leading-relaxed text-zinc-600 dark:text-zinc-400'>
                 {decryptionError}
@@ -3710,6 +3611,7 @@ export default function Home({
         documentType={documentType}
         documentTitle={
           remoteFile?.title?.trim() ||
+          localDocuments.find((doc) => doc.slug === documentSlug)?.title ||
           DEFAULT_DOCUMENT_TITLE[
             documentType === 'text' ||
             documentType === 'markdown' ||
@@ -3719,13 +3621,13 @@ export default function Home({
               : 'json'
           ]
         }
-        hasPermissionToConfigure={isCurrentUserOwner}
+        hasPermissionToConfigure={!documentSlug || isCurrentUserOwner}
         isPrivacyLocked={isPrivacyLocked}
         onSaveShareSettings={handleShareDocument}
         onSendShareEmail={handleSendShareEmail}
         isSavingSettings={isAutoSaving}
         shareUrl={
-          typeof window !== 'undefined' && documentSlug
+          typeof window !== 'undefined' && documentSlug && !localOrigin
             ? buildDocumentUrl({
                 type: documentType,
                 slug: documentSlug,
