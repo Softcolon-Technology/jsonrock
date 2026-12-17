@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { RemoteFileRow } from './remote-file-row'
 import { Button } from '../../ui/button'
 import { RolePill } from '../../ui/pill'
-import { FileListPagination } from '../../library/file-list-toolbar'
 import { pluralize } from '@/lib/library-format'
 import type { RemoteLibrary } from '@/hooks/use-remote-file'
 import type { Project, RemoteFile } from '@/types/library'
@@ -19,11 +18,7 @@ export interface RemoteFilesTabProps {
   activeSlug: string | null
   /** Slugs that also exist in this browser's IndexedDB. */
   localSlugs: Set<string>
-  page: number
-  pageSize: number
   total: number
-  onPageChange: (page: number) => void
-  onPageSizeChange: (size: number) => void
   onRetry: () => void
   onSignIn: () => void
   onOpenFile: () => void
@@ -69,11 +64,7 @@ export function RemoteFilesTab({
   query,
   activeSlug,
   localSlugs,
-  page,
-  pageSize,
   total,
-  onPageChange,
-  onPageSizeChange,
   onRetry,
   onSignIn,
   onOpenFile,
@@ -100,7 +91,7 @@ export function RemoteFilesTab({
     )
   }
   if (loading) {
-    return <Notice title='Loading remote files…' />
+    return <RemoteFilesSkeleton />
   }
   if (error) {
     return (
@@ -176,17 +167,37 @@ export function RemoteFilesTab({
           )}
         </ProjectGroup>
       ))}
-      <div className='px-5 pb-3 pt-3'>
-        <FileListPagination
-          page={page}
-          pageSize={pageSize}
-          total={total}
-          loading={loading}
-          onPageChange={onPageChange}
-          onPageSizeChange={onPageSizeChange}
-          testIdPrefix='remote-files'
-        />
+    </div>
+  )
+}
+
+function RemoteFilesSkeleton() {
+  return (
+    <div
+      role='status'
+      aria-label='Loading remote files'
+      aria-busy='true'
+      data-testid='remote-files-loading'
+      className='pb-2'
+    >
+      <span className='sr-only'>Loading remote files…</span>
+      <div aria-hidden='true' className='px-5 pb-1.5 pt-3'>
+        <div className='h-3 w-24 animate-pulse rounded bg-[var(--jr-hover)] motion-reduce:animate-none' />
       </div>
+      {Array.from({ length: 4 }, (_, index) => (
+        <div
+          key={index}
+          aria-hidden='true'
+          className='flex items-center gap-3.5 border-b border-[var(--jr-border)] px-5 py-4'
+        >
+          <div className='h-7 w-12 shrink-0 animate-pulse rounded-md bg-[var(--jr-hover)] motion-reduce:animate-none' />
+          <div className='flex min-w-0 flex-1 flex-col gap-2'>
+            <div className='h-3.5 w-40 max-w-[85%] animate-pulse rounded bg-[var(--jr-hover)] motion-reduce:animate-none' />
+            <div className='h-3 w-48 max-w-[95%] animate-pulse rounded bg-[var(--jr-hover)] motion-reduce:animate-none' />
+          </div>
+          <div className='h-9 w-14 shrink-0 animate-pulse rounded-lg bg-[var(--jr-hover)] motion-reduce:animate-none' />
+        </div>
+      ))}
     </div>
   )
 }

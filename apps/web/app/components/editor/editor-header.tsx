@@ -586,6 +586,7 @@ const ProjectsEditorHeader = ({
   isJsonValid,
   isAutoSaving,
   onOpenShareModal,
+  onOpenHistoryModal,
   currentViewMode,
   previewOnlyView = false,
   localOnly = false,
@@ -603,7 +604,7 @@ const ProjectsEditorHeader = ({
     error: remoteError,
     refresh: refreshRemote,
     rename: renameRemote,
-  } = useRemoteFile(documentSlug)
+  } = useRemoteFile(localOnly ? null : documentSlug)
   const activeProjectId = project?.id ?? file?.projectId ?? null
   const isRemoteViewer = file?.role === 'viewer'
 
@@ -718,6 +719,7 @@ const ProjectsEditorHeader = ({
           documentSlug={localOnly ? null : documentSlug}
           isAutoSaving={isAutoSaving}
           onOpenShare={() => onOpenShareModal(true)}
+          onOpenFiles={() => onOpenHistoryModal(true)}
           onGoHome={() => navigateTo(signedInHomePath())}
         />
       </div>

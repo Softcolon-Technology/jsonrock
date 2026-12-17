@@ -1,15 +1,23 @@
 'use client'
 
-import { SquarePen } from 'lucide-react'
+import { HardDrive, SquarePen } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { useEffect, useState, type ReactNode } from 'react'
-import { isWorkspaceFileEditorPath } from '@/app/iterface'
+import { getEditorBasePath, isWorkspaceFileEditorPath } from '@/app/iterface'
 import { AccountMenu } from '@/app/components/account-menu'
 import { InviteProvider } from '@/app/components/invites/invite-provider'
 import { cn } from '@/lib/utils'
+import { FilesModal } from '@/app/components/editor/files-modal/files-modal'
+import {
+  clearLocalDocuments,
+  deleteLocalDocumentBySlug,
+  listLocalDocuments,
+  updateLocalDocumentTitle,
+  type LocalDocumentRecord,
+} from '@/lib/local-docs'
 
 const TABS = [
   {
@@ -26,8 +34,13 @@ const TABS = [
 
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/workspace'
+  const router = useRouter()
   const { resolvedTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
+  const [deviceOpen, setDeviceOpen] = useState(false)
+  const [deviceLoading, setDeviceLoading] = useState(false)
+  const [deviceFiles, setDeviceFiles] = useState<LocalDocumentRecord[]>([])
+  const [deviceError, setDeviceError] = useState<string | null>(null)
   useEffect(() => setMounted(true), [])
   const logoSrc =
     mounted && resolvedTheme === 'dark'
@@ -93,21 +106,82 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               })}
             </nav>
           </div>
-          <div className='flex items-center gap-3'>
+          <div className='flex items-center gap-3 max-sm:gap-2'>
+            <button
+              type='button'
+              onClick={() => {
+                setDeviceOpen(true)
+                setDeviceLoading(true)
+                setDeviceError(null)
+                void listLocalDocuments()
+                  .then(setDeviceFiles)
+                  .catch(() =>
+                    setDeviceError(
+                      'Could not load files on this device. Close and try again.'
+                    )
+                  )
+                  .finally(() => setDeviceLoading(false))
+              }}
+              aria-label='Open files on this device'
+              data-testid='workspace-device-files'
+              className='inline-flex h-[38px] items-center gap-2 rounded-[10px] border border-[var(--jr-border)] bg-[var(--jr-surface)] px-3.5 font-semibold text-[var(--jr-text)] transition-colors hover:bg-[var(--jr-bg)]'
+            >
+              <HardDrive size={16} aria-hidden='true' />
+              <span>This device</span>
+            </button>
             <Link
               href='/editor'
               target='_blank'
               rel='noopener noreferrer'
               data-testid='workspace-open-editor'
+              aria-label='Open editor'
+              title='Open editor'
               className='inline-flex h-[38px] items-center gap-2 rounded-[10px] border border-[var(--jr-border)] bg-[var(--jr-surface)] px-3.5 font-semibold text-[var(--jr-text)] no-underline transition-colors hover:bg-[var(--jr-bg)]'
             >
               <SquarePen size={16} />
-              Open editor
+              <span className='max-sm:hidden'>Open editor</span>
             </Link>
             <AccountMenu className='flex items-center' />
           </div>
         </header>
+        {deviceError && (
+          <p role='alert' className='mx-7 text-sm text-red-600'>
+            {deviceError}
+          </p>
+        )}
         <div className='flex-1'>{children}</div>
+        <FilesModal
+          deviceOnly
+          isOpen={deviceOpen}
+          onClose={() => setDeviceOpen(false)}
+          documents={deviceFiles}
+          activeSlug={null}
+          isLoading={deviceLoading}
+          onOpenDocument={(file) => {
+            setDeviceOpen(false)
+            router.push(
+              `${getEditorBasePath(file.type)}/${encodeURIComponent(file.slug)}?device=1${file.type === 'json' ? `&view=${encodeURIComponent(file.mode)}` : ''}`
+            )
+          }}
+          onDeleteDocument={async (slug) => {
+            await deleteLocalDocumentBySlug(slug)
+            setDeviceFiles((files) =>
+              files.filter((file) => file.slug !== slug)
+            )
+          }}
+          onClearAll={async () => {
+            await clearLocalDocuments()
+            setDeviceFiles([])
+          }}
+          onRenameDocument={async (slug, title) => {
+            const updated = await updateLocalDocumentTitle(slug, title)
+            if (updated)
+              setDeviceFiles((files) =>
+                files.map((file) => (file.slug === slug ? updated : file))
+              )
+            return updated
+          }}
+        />
       </div>
     </InviteProvider>
   )

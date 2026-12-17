@@ -9,9 +9,9 @@ export const metadata: Metadata = {
   alternates: {
     canonical: 'https://jsonrock.com',
   },
-  title: 'Visualize, Format & Validate JSON Instantly',
+  title: 'Format, Visualize & Compare JSON',
   description:
-    'The most powerful JSON visualization tool for developers. Transform raw JSON into interactive Graphs and Trees. Secure, fast, and 100% free.',
+    'Format and validate JSON, explore data in Graph and Tree views, and compare changes in JsonRock.',
   keywords: [
     'JSON visualizer',
     'JSON formatter',
@@ -21,17 +21,17 @@ export const metadata: Metadata = {
     'data visualization',
   ],
   openGraph: {
-    title: 'JsonRock | Visualize, Format & Validate JSON Instantly',
+    title: 'JsonRock | Format, Visualize & Compare JSON',
     description:
-      'The most powerful JSON visualization tool for developers. Transform raw JSON into interactive Graphs and Trees.',
+      'Format and validate JSON, explore data in Graph and Tree views, and compare changes in JsonRock.',
     url: 'https://jsonrock.com',
     siteName: 'JsonRock',
     images: [
       {
-        url: '/og-image.png',
+        url: '/landing/social-preview.png',
         width: 1200,
         height: 630,
-        alt: 'JsonRock Preview',
+        alt: 'JsonRock landing page with a Markdown editor and live preview',
       },
     ],
     locale: 'en_US',
@@ -39,10 +39,10 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'JsonRock | Visualize, Format & Validate JSON Instantly',
+    title: 'JsonRock | Format, Visualize & Compare JSON',
     description:
-      'The most powerful JSON visualization tool for developers. Transform raw JSON into interactive Graphs and Trees.',
-    images: ['/og-image.png'],
+      'Format and validate JSON, explore data in Graph and Tree views, and compare changes in JsonRock.',
+    images: ['/landing/social-preview.png'],
   },
 }
 

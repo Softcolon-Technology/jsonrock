@@ -6,8 +6,6 @@ import Image from 'next/image'
 import {
   Menu,
   X,
-  Sparkles,
-  Monitor,
   Rocket,
   GitCompareArrows,
   Braces,
@@ -15,8 +13,12 @@ import {
   FileText,
   Code2,
   FolderOpen,
+  ChevronRight,
+  KeyRound,
 } from 'lucide-react'
 import { useHomeHref } from '@/hooks/use-home-href'
+import { usePathname } from 'next/navigation'
+import { isProjectsEnabled } from '@/lib/feature-flags'
 
 type NavLink = {
   href: string
@@ -24,9 +26,12 @@ type NavLink = {
   icon: React.ComponentType<{ size?: number; className?: string }>
 }
 
-const EXPLORE_LINKS: NavLink[] = [
-  { href: '#features', label: 'Features', icon: Sparkles },
-  { href: '#showcase', label: 'Showcase', icon: Monitor },
+const LANDING_LINKS = [
+  { href: '#features', label: 'Tools' },
+  { href: '#utility', label: 'Workflows' },
+  ...(isProjectsEnabled
+    ? [{ href: '#showcase', label: 'How Workspace works' }]
+    : []),
 ]
 
 const CREATE_LINKS: NavLink[] = [
@@ -45,6 +50,7 @@ export default function Navbar() {
   const [mounted, setMounted] = useState(false)
   const sidebarRef = useRef<HTMLDivElement>(null)
   const homeHref = useHomeHref()
+  const pathname = usePathname() ?? '/'
 
   useEffect(() => {
     setMounted(true)
@@ -110,7 +116,7 @@ export default function Navbar() {
   }, [isOpen])
 
   return (
-    <header className='absolute top-0 w-full z-50 transition-all duration-300'>
+    <header className='sticky top-0 z-50 w-full'>
       <div className='absolute inset-0 -z-10 border-b border-black/[0.06] bg-white/80 backdrop-blur-[10px]' />
 
       <div className='container mx-auto px-4 lg:px-8 h-16 flex items-center justify-between relative z-10'>
@@ -129,8 +135,8 @@ export default function Navbar() {
           />
         </Link>
 
-        <nav className='hidden md:flex items-center gap-8'>
-          {EXPLORE_LINKS.map((link) => (
+        <nav className='hidden md:flex items-center gap-4 lg:gap-8'>
+          {LANDING_LINKS.map((link) => (
             <a
               key={link.label}
               href={link.href}
@@ -154,7 +160,7 @@ export default function Navbar() {
             href='/editor?view=formatter'
             className='px-5 py-2.5 bg-[#00B3B7] hover:bg-[#009ea1] text-white text-sm font-semibold rounded-lg transition-all hover:shadow-lg'
           >
-            Get Started
+            Open editor
           </Link>
         </div>
 
@@ -191,14 +197,21 @@ export default function Navbar() {
             role='dialog'
             aria-modal={isOpen || undefined}
             aria-hidden={!isOpen}
+            inert={!isOpen}
             aria-label='Site menu'
           >
-            <div className='bg-gradient-to-br from-[#00B3B7] to-cyan-500 p-5 flex items-center justify-between shrink-0'>
-              <h2 className='text-white font-bold text-lg'>Menu</h2>
+            <div className='flex items-center justify-between border-b border-zinc-100 px-5 py-4 shrink-0'>
+              <Image
+                src='/jsonrock-dark.svg'
+                alt='JsonRock'
+                width={120}
+                height={24}
+                className='h-6 w-auto'
+              />
               <button
                 type='button'
                 onClick={() => setIsOpen(false)}
-                className='text-white hover:text-cyan-50 transition-colors cursor-pointer p-1'
+                className='rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer'
                 aria-label='Close menu'
               >
                 <X size={22} />
@@ -206,33 +219,30 @@ export default function Navbar() {
             </div>
 
             <div className='flex-1 min-h-0 overflow-y-auto overscroll-contain'>
-              <section className='pt-4 pb-2'>
-                <p className='px-5 mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400'>
-                  Explore
-                </p>
-                <nav className='flex flex-col'>
-                  {EXPLORE_LINKS.map((link) => {
-                    const Icon = link.icon
-                    return (
-                      <a
-                        key={link.label}
-                        href={link.href}
-                        onClick={(e) => handleSmoothScroll(e, link.href)}
-                        className='flex items-center gap-3 px-5 py-3 text-zinc-700 hover:bg-[#00B3B7]/8 hover:text-[#00B3B7] transition-colors border-b border-zinc-100 cursor-pointer'
-                      >
-                        <Icon size={18} className='shrink-0 opacity-80' />
-                        <span className='font-medium text-[15px]'>
-                          {link.label}
-                        </span>
-                      </a>
-                    )
-                  })}
-                </nav>
-              </section>
-
-              <section className='pt-3 pb-4'>
-                <p className='px-5 mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400'>
-                  Create & tools
+              <div className='px-4 pt-4'>
+                <Link
+                  href='/workspace'
+                  onClick={() => setIsOpen(false)}
+                  aria-current={
+                    pathname.startsWith('/workspace') ? 'page' : undefined
+                  }
+                  className='flex items-center gap-3 rounded-xl border border-[#b8e8e7] bg-[#e8f8f7] px-3.5 py-3 text-[#006e70] no-underline transition-colors hover:bg-[#d9f4f2]'
+                >
+                  <span className='flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#009da1]'>
+                    <FolderOpen size={20} />
+                  </span>
+                  <span className='min-w-0 flex-1'>
+                    <span className='block text-sm font-bold'>Workspace</span>
+                    <span className='block text-xs text-[#508080]'>
+                      Your files and projects
+                    </span>
+                  </span>
+                  <ChevronRight size={16} aria-hidden='true' />
+                </Link>
+              </div>
+              <section className='px-3 pt-6 pb-4'>
+                <p className='px-2 mb-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400'>
+                  Editors & tools
                 </p>
                 <nav className='flex flex-col'>
                   {CREATE_LINKS.map((link) => {
@@ -242,7 +252,10 @@ export default function Navbar() {
                         key={link.href}
                         href={link.href}
                         onClick={() => setIsOpen(false)}
-                        className='flex items-center gap-3 px-5 py-3 text-zinc-700 hover:bg-[#00B3B7]/8 hover:text-[#00B3B7] transition-colors border-b border-zinc-100 cursor-pointer'
+                        aria-current={
+                          pathname === link.href ? 'page' : undefined
+                        }
+                        className={`flex items-center gap-3 rounded-lg px-3 py-3 no-underline transition-colors cursor-pointer ${pathname === link.href ? 'bg-[#e8f8f7] font-semibold text-[#007e81]' : 'text-zinc-700 hover:bg-zinc-50 hover:text-[#008f93]'}`}
                       >
                         <Icon size={18} className='shrink-0 opacity-80' />
                         <span className='font-medium text-[15px]'>
@@ -251,15 +264,18 @@ export default function Navbar() {
                       </Link>
                     )
                   })}
-                  <Link
-                    href='/workspace'
-                    onClick={() => setIsOpen(false)}
-                    className='flex items-center gap-3 px-5 py-3 text-zinc-700 hover:bg-[#00B3B7]/8 hover:text-[#00B3B7] transition-colors border-b border-zinc-100 cursor-pointer'
-                  >
-                    <FolderOpen size={18} className='shrink-0 opacity-80' />
-                    <span className='font-medium text-[15px]'>Workspace</span>
-                  </Link>
                 </nav>
+              </section>
+              <section className='border-t border-zinc-100 px-3 py-4'>
+                <Link
+                  href='/mcp'
+                  onClick={() => setIsOpen(false)}
+                  aria-current={pathname === '/mcp' ? 'page' : undefined}
+                  className='flex items-center gap-3 rounded-lg px-3 py-3 text-zinc-700 no-underline hover:bg-zinc-50 hover:text-[#008f93]'
+                >
+                  <KeyRound size={18} className='shrink-0 opacity-80' />
+                  <span className='text-[15px] font-medium'>MCP tokens</span>
+                </Link>
               </section>
             </div>
 
@@ -270,7 +286,7 @@ export default function Navbar() {
                 onClick={() => setIsOpen(false)}
               >
                 <Rocket className='mr-2 h-4 w-4' />
-                Get Started
+                Open editor
               </Link>
               <p className='text-xs text-zinc-400 text-center'>
                 © {COPYRIGHT_YEAR} JSON Rock Inc.

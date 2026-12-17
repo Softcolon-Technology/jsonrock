@@ -16,6 +16,7 @@ export interface EditorTabSnapshot {
   type: ShareType
   content: string
   slug: string | null
+  localDraftSlug?: string | null
   viewMode: EditorTabViewMode
   isDocumentPrivate: boolean
   userAccessLevel: EditorTabAccessType
