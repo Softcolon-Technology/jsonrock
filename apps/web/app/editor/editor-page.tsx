@@ -311,11 +311,25 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
   const saveInFlightRef = React.useRef(false)
   const createdSlugRef = React.useRef<string | null>(null)
   const createRequestIdRef = React.useRef<string | null>(null)
+  const localDraftSlugRef = React.useRef<string | null>(
+    cachedRootSession?.localDraftSlug ?? null
+  )
+  const localWritesRef = React.useRef(new Set<Promise<unknown>>())
+  const retiredLocalSlugsRef = React.useRef(new Set<string>())
+  const trackLocalWrite = <T,>(promise: Promise<T>): Promise<T> => {
+    localWritesRef.current.add(promise)
+    void promise
+      .finally(() => localWritesRef.current.delete(promise))
+      .catch(() => {})
+    return promise
+  }
   // A browser-only record has a slug too, but that slug must never be PUT to
   // the server. Unknown means the server could not be reached: do not guess.
   const [localOrigin, setLocalOrigin] = useState<'local' | 'unknown' | null>(
-    null
+    searchParams?.get('device') === '1' ? 'local' : null
   )
+  const localOriginRef = React.useRef(localOrigin)
+  localOriginRef.current = localOrigin
 
   useEffect(() => {
     if (urlSlug || initialRecord) return
@@ -356,6 +370,8 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
 
   // Clerk Authentication state
   const { isSignedIn, isLoaded: isUserLoaded } = useUser()
+  const canStoreScratchRef = React.useRef(false)
+  canStoreScratchRef.current = !!isUserLoaded && !isSignedIn
   const { getToken, isLoaded: isAuthLoaded, userId: clerkUserId } = useAuth()
   const { openSignIn } = useClerk()
 
@@ -472,8 +488,9 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
   const [documentSlug, setDocumentSlug] = useState<string | null>(
     initialRecord?.slug || cachedRootSession?.slug || null
   )
-  const { project: remoteProject, file: remoteFile } =
-    useRemoteFile(documentSlug)
+  const { project: remoteProject, file: remoteFile } = useRemoteFile(
+    localOrigin ? null : documentSlug
+  )
   const [isDocumentPrivate, setIsDocumentPrivate] = useState(
     cachedRootSession?.isDocumentPrivate ?? (initialRecord?.isPrivate || false)
   )
@@ -966,6 +983,7 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
   )
 
   const applyTabSnapshot = useCallback((snapshot: EditorTabSnapshot) => {
+    localDraftSlugRef.current = snapshot.localDraftSlug ?? null
     setCurrentJsonContent(snapshot.content)
     setDocumentSlug(snapshot.slug)
     setDocumentType(snapshot.type)
@@ -1003,13 +1021,15 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
     (snapshot: EditorTabSnapshot) => {
       if (typeof window === 'undefined' || !snapshot.slug) return
 
-      const newUrl = buildDocumentUrl({
-        type: snapshot.type,
-        slug: snapshot.slug,
-        viewMode: snapshot.viewMode,
-        keyString: snapshot.activeKeyString,
-        projectId: navProjectId(),
-      })
+      const newUrl = snapshot.slug.startsWith('local-draft-')
+        ? `${getEditorBasePath(snapshot.type)}/${encodeURIComponent(snapshot.slug)}`
+        : buildDocumentUrl({
+            type: snapshot.type,
+            slug: snapshot.slug,
+            viewMode: snapshot.viewMode,
+            keyString: snapshot.activeKeyString,
+            projectId: navProjectId(),
+          })
 
       const currentPath = window.location.pathname.replace(/\/$/, '') || '/'
       const basePath = getEditorBasePath(snapshot.type)
@@ -1082,6 +1102,24 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
       const loadDocument = async () => {
         let missingRemote = false
         try {
+          if (
+            urlSlug.startsWith('local-draft-') ||
+            searchParams?.get('device') === '1'
+          ) {
+            const localRecord = await getLocalDocumentBySlug(urlSlug)
+            if (localRecord && !controller.signal.aborted) {
+              setLocalOrigin('local')
+              syncFromLocalRecord(localRecord)
+              return
+            }
+            if (searchParams?.get('device') === '1') {
+              if (!controller.signal.aborted)
+                setDecryptionError(
+                  'Could not load this document from this device.'
+                )
+              return
+            }
+          }
           const res = await fetch(`/api/share/${urlSlug}`, {
             signal: controller.signal,
           })
@@ -1244,6 +1282,7 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
     type: documentType,
     content: currentJsonContent,
     slug: documentSlug,
+    localDraftSlug: localDraftSlugRef.current,
     viewMode: currentViewMode,
     isDocumentPrivate,
     userAccessLevel,
@@ -1265,6 +1304,7 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
     type: documentType,
     content: currentJsonContent,
     slug: documentSlug,
+    localDraftSlug: localDraftSlugRef.current,
     viewMode: currentViewMode,
     isDocumentPrivate,
     userAccessLevel,
@@ -1306,17 +1346,60 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
     return () => {
       const snapshot = tabSnapshotRef.current
       if (isPageLoadingRef.current) return
+      if (snapshot.isPasswordLocked) return
+      if (!snapshot.slug) {
+        const changed =
+          userEditedRef.current &&
+          meaningfulContentChange(
+            snapshot.lastPersistedContent,
+            snapshot.content,
+            snapshot.type
+          )
+        const localSlug =
+          localDraftSlugRef.current ||
+          (canStoreScratchRef.current && changed
+            ? `local-draft-${crypto.randomUUID()}`
+            : null)
+        if (localSlug && !retiredLocalSlugsRef.current.has(localSlug)) {
+          snapshot.localDraftSlug = localSlug
+          localDraftSlugRef.current = localSlug
+          const title = readPendingDocumentTitle()
+          void trackLocalWrite(
+            saveLocalDocument({
+              slug: localSlug,
+              type: snapshot.type,
+              mode: snapshot.type === 'json' ? snapshot.viewMode : 'formatter',
+              content: snapshot.content,
+              isPrivate: false,
+              accessType: 'editor',
+            }).then(async (record) => {
+              if (record && title && record.title !== title)
+                await updateLocalDocumentTitle(localSlug, title)
+            })
+          ).catch((error) =>
+            console.error('Failed to flush local draft', error)
+          )
+        }
+        setEditorTabSession(snapshot.type, snapshot, draftId)
+        return
+      }
       setEditorTabSession(snapshot.type, snapshot, draftId)
-      if (!snapshot.slug || snapshot.isPasswordLocked) return
+      if (
+        !localOriginRef.current ||
+        retiredLocalSlugsRef.current.has(snapshot.slug)
+      )
+        return
 
-      void saveLocalDocument({
-        slug: snapshot.slug,
-        type: snapshot.type,
-        mode: snapshot.type === 'json' ? snapshot.viewMode : 'formatter',
-        content: snapshot.content,
-        isPrivate: snapshot.isDocumentPrivate,
-        accessType: snapshot.userAccessLevel,
-      }).catch((error) => {
+      void trackLocalWrite(
+        saveLocalDocument({
+          slug: snapshot.slug,
+          type: snapshot.type,
+          mode: snapshot.type === 'json' ? snapshot.viewMode : 'formatter',
+          content: snapshot.content,
+          isPrivate: snapshot.isDocumentPrivate,
+          accessType: snapshot.userAccessLevel,
+        })
+      ).catch((error) => {
         console.error('Failed to flush local document on tab switch', error)
       })
     }
@@ -1354,6 +1437,7 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
   // Socket Effect - OPTIMIZED for Production with E2EE Relay
   useEffect(() => {
     if (!documentSlug) return
+    if (localOrigin || documentSlug.startsWith('local-draft-')) return
     if (isDocumentPrivate && isPasswordLocked) return
 
     const socket = getSocket()
@@ -1405,7 +1489,7 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
       socket.off('code-change', onCodeChange)
       socket.emit('leave-room', documentSlug)
     }
-  }, [documentSlug, isPasswordLocked, isDocumentPrivate])
+  }, [documentSlug, localOrigin, isPasswordLocked, isDocumentPrivate])
 
   // Alert State
   const [alertState, setAlertState] = useState<{
@@ -1452,8 +1536,13 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
   const handleOpenLocalDocument = useCallback(
     async (record: LocalDocumentRecord) => {
       setIsPageLoading(true)
-      let origin: 'local' | 'unknown' | null = 'unknown'
+      let origin: 'local' | 'unknown' | null = record.slug.startsWith(
+        'local-draft-'
+      )
+        ? 'local'
+        : 'unknown'
       try {
+        if (origin === 'local') throw new Error('Local draft')
         const response = await fetch(
           `/api/share/${encodeURIComponent(record.slug)}`
         )
@@ -1469,7 +1558,9 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
       createdSlugRef.current = null
       createRequestIdRef.current = null
       syncFromLocalRecord(record)
-      const nextUrl = getRouteForDocument(record.type, record.slug, record.mode)
+      const nextUrl = origin
+        ? `${getEditorBasePath(record.type)}/${encodeURIComponent(record.slug)}${record.type === 'json' ? `?view=${encodeURIComponent(record.mode)}` : ''}`
+        : getRouteForDocument(record.type, record.slug, record.mode)
 
       window.history.pushState(
         { ...window.history.state, as: nextUrl, url: nextUrl },
@@ -1552,8 +1643,88 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
 
   const debouncedContentForLocalStorage = useDebounce(currentJsonContent, 800)
 
+  // Signed-out scratch documents have no server slug. Give edited drafts a
+  // stable device-only ID so they survive reloads and appear in Files.
   useEffect(() => {
-    if (!documentSlug) return
+    if (
+      !isUserLoaded ||
+      isSignedIn ||
+      documentSlug ||
+      isPageLoading ||
+      isPasswordLocked ||
+      decryptionError
+    )
+      return
+    if (debouncedContentForLocalStorage !== currentJsonContent) return
+    if (
+      !localDraftSlugRef.current &&
+      (!userEditedRef.current ||
+        !meaningfulContentChange(
+          lastPersistedContentRef.current,
+          currentJsonContent,
+          documentType
+        ))
+    )
+      return
+    const slug =
+      localDraftSlugRef.current || `local-draft-${crypto.randomUUID()}`
+    localDraftSlugRef.current = slug
+    tabSnapshotRef.current.localDraftSlug = slug
+    setEditorTabSession(documentType, tabSnapshotRef.current, draftId)
+    if (retiredLocalSlugsRef.current.has(slug)) return
+    void trackLocalWrite(
+      saveLocalDocument({
+        slug,
+        type: documentType,
+        mode: documentType === 'json' ? currentViewMode : 'formatter',
+        content: currentJsonContent,
+        isPrivate: false,
+        accessType: 'editor',
+      }).then(async (record) => {
+        const title = readPendingDocumentTitle()
+        if (record && title && record.title !== title)
+          await updateLocalDocumentTitle(slug, title)
+      })
+    ).catch((error) => console.error('Failed to save local draft', error))
+  }, [
+    isUserLoaded,
+    isSignedIn,
+    documentSlug,
+    isPageLoading,
+    isPasswordLocked,
+    decryptionError,
+    debouncedContentForLocalStorage,
+    currentJsonContent,
+    documentType,
+    currentViewMode,
+  ])
+
+  useEffect(() => {
+    const onDraftTitle = (event: Event) => {
+      const title = (event as CustomEvent<string | null>).detail
+      if (
+        title &&
+        localDraftSlugRef.current &&
+        !documentSlug &&
+        !retiredLocalSlugsRef.current.has(localDraftSlugRef.current)
+      ) {
+        void trackLocalWrite(
+          updateLocalDocumentTitle(localDraftSlugRef.current, title)
+        ).catch((error) => console.error('Failed to rename local draft', error))
+      }
+    }
+    window.addEventListener('jsonrock-draft-title-change', onDraftTitle)
+    return () =>
+      window.removeEventListener('jsonrock-draft-title-change', onDraftTitle)
+  }, [documentSlug])
+
+  useEffect(() => {
+    if (
+      !documentSlug ||
+      !localOrigin ||
+      retiredLocalSlugsRef.current.has(documentSlug)
+    )
+      return
     if (debouncedContentForLocalStorage !== currentJsonContent) return
     if (
       isPasswordLocked ||
@@ -1566,14 +1737,16 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
     const modeToStore: JsonShareMode =
       documentType === 'json' ? currentViewMode : 'formatter'
 
-    saveLocalDocument({
-      slug: documentSlug,
-      type: documentType,
-      mode: modeToStore,
-      content: debouncedContentForLocalStorage,
-      isPrivate: isDocumentPrivate,
-      accessType: userAccessLevel,
-    })
+    trackLocalWrite(
+      saveLocalDocument({
+        slug: documentSlug,
+        type: documentType,
+        mode: modeToStore,
+        content: debouncedContentForLocalStorage,
+        isPrivate: isDocumentPrivate,
+        accessType: userAccessLevel,
+      })
+    )
       .then((savedRecord) => {
         if (!savedRecord) return
 
@@ -1591,6 +1764,7 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
       })
   }, [
     documentSlug,
+    localOrigin,
     documentType,
     currentViewMode,
     debouncedContentForLocalStorage,
@@ -2236,33 +2410,53 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
         if (!newSlug)
           throw new Error('Save did not return a document. Try again.')
         createdSlugRef.current = newSlug
+        const localSource = !savedSlug
+          ? localOrigin === 'local'
+            ? documentSlug
+            : localDraftSlugRef.current
+          : null
+        let localWarning: string | null = null
+        if (localSource) retiredLocalSlugsRef.current.add(localSource)
+        if (localSource) {
+          await Promise.allSettled([...localWritesRef.current])
+          if (tabSnapshotRef.current.content === currentJsonContent) {
+            try {
+              await deleteLocalDocumentBySlug(localSource)
+              setLocalDocuments((documents) =>
+                documents.filter((item) => item.slug !== localSource)
+              )
+              if (localDraftSlugRef.current === localSource)
+                localDraftSlugRef.current = null
+            } catch {
+              localWarning =
+                'Saved online, but the device copy could not be removed. You can delete it from This device.'
+            }
+          } else {
+            const latest = tabSnapshotRef.current
+            try {
+              await saveLocalDocument({
+                slug: localSource,
+                type: latest.type,
+                mode: latest.type === 'json' ? latest.viewMode : 'formatter',
+                content: latest.content,
+                isPrivate: latest.isDocumentPrivate,
+                accessType: latest.userAccessLevel,
+              })
+            } catch {
+              localWarning =
+                'Saved online, but your latest changes could not be backed up on this device.'
+            }
+            localWarning ||=
+              'Saved online. Your device copy was kept because you continued editing during the save.'
+          }
+        }
         setLocalOrigin(null)
         if (newSlug) {
           setDocumentSlug(newSlug)
           addOwnership(newSlug)
           lastPersistedContentRef.current = currentJsonContent
 
-          const pendingTitle = takePendingDocumentTitle()
-          if (!savedSlug) {
-            try {
-              await saveLocalDocument({
-                slug: newSlug,
-                type: documentType,
-                mode: documentType === 'json' ? currentViewMode : 'formatter',
-                content: currentJsonContent,
-                isPrivate: settings.isPrivateLink,
-                accessType: 'viewer',
-              })
-              await updateLocalDocumentTitle(
-                newSlug,
-                localTitle ||
-                  pendingTitle ||
-                  DEFAULT_DOCUMENT_TITLE[documentType]
-              )
-            } catch (err) {
-              console.warn('Could not update local document cache', err)
-            }
-          }
+          takePendingDocumentTitle()
 
           const newUrl = buildDocumentUrl({
             type: documentType,
@@ -2313,7 +2507,8 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
 
         if (!options?.autoSave) setIsShareModalOpen(true)
         invalidateRemoteLibrary()
-        if (!options?.autoSave) setToastState({ isOpen: true, message })
+        if (localWarning || !options?.autoSave)
+          setToastState({ isOpen: true, message: localWarning || message })
         return link
       } catch (e) {
         console.error(e)
@@ -2802,7 +2997,13 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
   // Prefer `/workspace/…` in the address bar for signed-in library files.
   useEffect(() => {
     if (typeof window === 'undefined') return
-    if (!documentSlug || !isSignedIn) return
+    if (
+      !documentSlug ||
+      !isSignedIn ||
+      localOrigin ||
+      documentSlug.startsWith('local-draft-')
+    )
+      return
     const path = window.location.pathname
     if (path.startsWith('/workspace/')) return
     if (!path.startsWith('/editor')) return
@@ -2828,6 +3029,7 @@ function Home({ initialRecord, featureMode = 'json' }: HomeProps) {
     remoteProject?.id,
     remoteFile?.projectId,
     documentSlug,
+    localOrigin,
     documentType,
     currentViewMode,
     isDocumentPrivate,

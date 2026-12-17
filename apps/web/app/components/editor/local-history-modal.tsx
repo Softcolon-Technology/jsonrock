@@ -41,6 +41,7 @@ interface LocalHistoryModalProps {
   variant?: 'modal' | 'embedded'
   /** Controlled search query. When set, the built-in search input is hidden. */
   searchQuery?: string
+  filteredEmpty?: boolean
 }
 
 function formatUpdatedAt(timestamp: number): string {
@@ -74,6 +75,7 @@ export default function LocalHistoryModal({
   onRenameDocument,
   variant = 'modal',
   searchQuery,
+  filteredEmpty = false,
 }: LocalHistoryModalProps) {
   const isEmbedded = variant === 'embedded'
   const [internalSearch, setSearch] = React.useState('')
@@ -202,52 +204,56 @@ export default function LocalHistoryModal({
           </div>
         )}
 
-        <div className='flex items-center gap-2'>
-          {searchQuery === undefined ? (
-            <div className='relative flex-1'>
-              <Search
-                size={14}
-                className='absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400'
-              />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder='Search by slug, title, or content preview'
-                disabled={isLoading}
-                className={cn(
-                  'w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-9 pr-3 py-2 text-sm text-zinc-900 outline-none focus:ring-1 focus:ring-emerald-500/40',
-                  isLoading && 'opacity-60 cursor-not-allowed',
-                  !forceLightMode &&
-                    'dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100'
-                )}
-              />
-            </div>
-          ) : (
-            <div className='flex-1' />
-          )}
-
-          <button
-            onClick={() => onClearAll()}
-            disabled={isLoading || documents.length === 0}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors',
-              isLoading || documents.length === 0
-                ? 'cursor-not-allowed text-zinc-400 border-zinc-200 bg-zinc-100'
-                : 'text-red-600 border-red-200 bg-red-50 hover:bg-red-100 hover:cursor-pointer',
-              !forceLightMode &&
-                !isLoading &&
-                documents.length > 0 &&
-                'dark:text-red-400 dark:border-red-900/50 dark:bg-red-950/30 dark:hover:bg-red-950/50'
+        {(!isEmbedded || searchQuery === undefined) && (
+          <div className='flex items-center gap-2'>
+            {searchQuery === undefined ? (
+              <div className='relative flex-1'>
+                <Search
+                  size={14}
+                  className='absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400'
+                />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder='Search by slug, title, or content preview'
+                  disabled={isLoading}
+                  className={cn(
+                    'w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-9 pr-3 py-2 text-sm text-zinc-900 outline-none focus:ring-1 focus:ring-emerald-500/40',
+                    isLoading && 'opacity-60 cursor-not-allowed',
+                    !forceLightMode &&
+                      'dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100'
+                  )}
+                />
+              </div>
+            ) : (
+              <div className='flex-1' />
             )}
-          >
-            <Trash2 size={13} />
-            Clear all
-          </button>
-        </div>
+
+            <button
+              onClick={() => onClearAll()}
+              disabled={isLoading || documents.length === 0}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors',
+                isLoading || documents.length === 0
+                  ? 'cursor-not-allowed text-zinc-400 border-zinc-200 bg-zinc-100'
+                  : 'text-red-600 border-red-200 bg-red-50 hover:bg-red-100 hover:cursor-pointer',
+                !forceLightMode &&
+                  !isLoading &&
+                  documents.length > 0 &&
+                  'dark:text-red-400 dark:border-red-900/50 dark:bg-red-950/30 dark:hover:bg-red-950/50'
+              )}
+            >
+              <Trash2 size={13} />
+              Clear all
+            </button>
+          </div>
+        )}
 
         <div
           className={cn(
-            'rounded-lg border border-zinc-200 overflow-y-auto min-h-65 max-h-[58vh] bg-white',
+            'rounded-lg border border-zinc-200 bg-white',
+            !isEmbedded && 'overflow-y-auto max-h-[58vh]',
+            (isLoading || filteredDocuments.length === 0) && 'min-h-65',
             !forceLightMode && 'dark:border-zinc-800 dark:bg-zinc-950'
           )}
           aria-busy={isLoading}
@@ -266,12 +272,16 @@ export default function LocalHistoryModal({
                   !forceLightMode && 'dark:text-zinc-200'
                 )}
               >
-                No locally saved files found
+                {filteredEmpty
+                  ? 'No files match your filters'
+                  : 'No locally saved files found'}
               </p>
-              <p className='text-xs text-zinc-500 mt-1 max-w-md'>
-                Documents are saved automatically while you work. They remain in
-                your browser until deleted.
-              </p>
+              {!filteredEmpty && (
+                <p className='text-xs text-zinc-500 mt-1 max-w-md'>
+                  Documents are saved automatically while you work. They remain
+                  in your browser until deleted.
+                </p>
+              )}
             </div>
           ) : (
             <div

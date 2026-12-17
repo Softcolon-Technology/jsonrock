@@ -23,6 +23,7 @@ export interface ConfirmDialogProps {
   /** Override the confirm / cancel button test ids (default `${testId}-confirm` / `-cancel`). */
   confirmTestId?: string
   cancelTestId?: string
+  confirmClassName?: string
 }
 
 /** Generic confirm dialog. (Not the HTML-preview `ConfirmDialog.tsx`.) */
@@ -41,6 +42,7 @@ export function ConfirmDialog({
   testId,
   confirmTestId,
   cancelTestId,
+  confirmClassName,
 }: ConfirmDialogProps) {
   const uid = useId()
   const titleId = `${uid}-title`
@@ -92,9 +94,10 @@ export function ConfirmDialog({
             confirmTestId ?? (testId ? `${testId}-confirm` : undefined)
           }
           className={
-            variant === 'danger'
+            confirmClassName ??
+            (variant === 'danger'
               ? 'h-[38px] rounded-[10px] px-4 text-sm'
-              : 'h-[38px] rounded-[10px] bg-[var(--jr-text)] px-4 text-sm hover:bg-[#1e293b]'
+              : 'h-[38px] rounded-[10px] bg-[var(--jr-text)] px-4 text-sm hover:bg-[#1e293b]')
           }
         >
           {busy ? 'Working…' : confirmLabel}

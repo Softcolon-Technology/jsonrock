@@ -6,6 +6,7 @@ import { FeatureAnnouncementModal } from './components/FeatureAnnouncementModal'
 import ScrollToTop from '@/components/scroll-to-top'
 import { ClerkProvider } from '@clerk/nextjs'
 import { MarketingThirdPartyScripts } from './components/marketing-third-party-scripts'
+import { SignOutProvider } from './components/sign-out-provider'
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -102,9 +103,11 @@ export default function RootLayout({
                 }),
               }}
             />
-            {children}
-            <FeatureAnnouncementModal />
-            <ScrollToTop />
+            <SignOutProvider>
+              {children}
+              <FeatureAnnouncementModal />
+              <ScrollToTop />
+            </SignOutProvider>
           </ThemeProvider>
         </body>
       </html>

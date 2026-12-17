@@ -515,15 +515,20 @@ export async function deleteLocalDocumentBySlug(slug: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
-    const request = store.delete(slug)
+    store.delete(slug)
 
-    request.onsuccess = () => resolve()
-    request.onerror = () =>
-      reject(request.error || new Error('Failed to delete local document'))
-
-    tx.oncomplete = () => db.close()
-    tx.onerror = () => db.close()
-    tx.onabort = () => db.close()
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error || new Error('Failed to delete local document'))
+    }
+    tx.onabort = () => {
+      db.close()
+      reject(tx.error || new Error('Failed to delete local document'))
+    }
   })
 }
 

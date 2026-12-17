@@ -13,6 +13,12 @@ import {
 import { errorMessage } from '@/hooks/use-library'
 import { isProjectsEnabled } from '@/lib/feature-flags'
 import type { Project, RemoteFile } from '@/types/library'
+import type {
+  DateFilter,
+  DateRange,
+  SortMode,
+  TypeFilter,
+} from '@/lib/file-list-filters'
 
 export type { RemoteProjectGroup }
 export type RemoteLibrary = CachedLibrary
@@ -25,7 +31,16 @@ const EMPTY_FILE: { file: RemoteFile | null; project: Project | null } = {
 }
 
 /** Remote library for the Files modal (Remote tab). No-op when disabled. */
-export function useRemoteLibrary(enabled = true, query = '') {
+export function useRemoteLibrary(
+  enabled = true,
+  query = '',
+  filters?: {
+    type: TypeFilter
+    sort: SortMode
+    date: DateFilter
+    dateRange: DateRange
+  }
+) {
   const { getToken, isLoaded, isSignedIn, userId } = useAuth()
   const [data, setData] = useState<CachedLibrary>(EMPTY)
   const [loading, setLoading] = useState(true)
@@ -56,7 +71,38 @@ export function useRemoteLibrary(enabled = true, query = '') {
           page: String(page),
           limit: String(pageSize),
           query: query.trim().slice(0, 200),
+          type: filters?.type ?? 'all',
+          sort: filters?.sort ?? 'recent',
         })
+        const date = filters?.date ?? 'any'
+        const now = new Date()
+        if (date === 'today')
+          params.set(
+            'from',
+            new Date(
+              now.getFullYear(),
+              now.getMonth(),
+              now.getDate()
+            ).toISOString()
+          )
+        if (date === '7d' || date === '30d')
+          params.set(
+            'from',
+            new Date(
+              now.getTime() - (date === '7d' ? 7 : 30) * 86400000
+            ).toISOString()
+          )
+        if (
+          date === 'custom' &&
+          filters?.dateRange.start &&
+          filters.dateRange.end
+        ) {
+          const start = new Date(`${filters.dateRange.start}T00:00:00`)
+          const end = new Date(`${filters.dateRange.end}T00:00:00`)
+          end.setDate(end.getDate() + 1)
+          params.set('from', start.toISOString())
+          params.set('to', end.toISOString())
+        }
         const [result, projectResult] = await Promise.all([
           apiFetch<{ files: RemoteFile[]; total: number; page: number }>(
             `/files/page?${params}`,
@@ -85,18 +131,37 @@ export function useRemoteLibrary(enabled = true, query = '') {
         }
       }
     },
-    [active, getToken, page, pageSize, query]
+    [
+      active,
+      getToken,
+      page,
+      pageSize,
+      query,
+      filters?.type,
+      filters?.sort,
+      filters?.date,
+      filters?.dateRange.start,
+      filters?.dateRange.end,
+    ]
   )
 
   useEffect(() => {
     setPage(1)
-  }, [query])
+  }, [
+    query,
+    filters?.type,
+    filters?.sort,
+    filters?.date,
+    filters?.dateRange.start,
+    filters?.dateRange.end,
+  ])
   useEffect(() => {
     const requestCounter = requestRef
     if (!active) {
       requestRef.current++
       return
     }
+    setLoading(true)
     const timer = setTimeout(() => void refresh(), 200)
     return () => {
       clearTimeout(timer)
@@ -128,9 +193,15 @@ export function useRemoteLibrary(enabled = true, query = '') {
           files: patch(group.files),
         })),
       }))
-      if (query.trim() || page !== 1) await refresh(true)
+      if (
+        query.trim() ||
+        page !== 1 ||
+        (filters?.sort && filters.sort !== 'recent') ||
+        (filters?.date && filters.date !== 'any')
+      )
+        await refresh(true)
     },
-    [getToken, refresh, query, page]
+    [getToken, refresh, query, page, filters?.sort, filters?.date]
   )
   const move = useCallback(
     async (slug: string, projectId: string | null) => {

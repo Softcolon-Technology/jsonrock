@@ -53,6 +53,9 @@ export function writePendingTitle(title: string | null) {
   try {
     if (!title) sessionStorage.removeItem(pendingTitleKey())
     else sessionStorage.setItem(pendingTitleKey(), title)
+    window.dispatchEvent(
+      new CustomEvent('jsonrock-draft-title-change', { detail: title })
+    )
   } catch {
     // ignore
   }
